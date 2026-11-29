@@ -507,7 +507,8 @@ local function BuildMenu()
         card.def = def
         card:SetSize(cardW, cardH)
         local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-        card:SetPoint("TOPLEFT", col * (cardW + gapX), -84 - row * (cardH + gapY))
+        -- anchored on the menu's centre line so the grid is centred at any content width
+        card:SetPoint("TOP", (col - 0.5) * (cardW + gapX), -84 - row * (cardH + gapY))
         IFE.Skin(card, "panel")
         local hl = card:CreateTexture(nil, "HIGHLIGHT")
         hl:SetPoint("TOPLEFT", 6, -6); hl:SetPoint("BOTTOMRIGHT", -6, 6)
@@ -556,7 +557,9 @@ end
 local function BuildFrame()
     frame = CreateFrame("Frame", "InFlightEntertainmentFrame", UIParent)
     frame:SetSize(IFE.WIDTH, IFE.HEIGHT)
-    frame:SetFrameStrata("HIGH")
+    -- same layer as the bags and character panes, so other windows can sit on top of it;
+    -- clicking it brings it forward like any Blizzard window
+    frame:SetFrameStrata("MEDIUM")
     frame:SetToplevel(true)
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
