@@ -15,6 +15,9 @@ local DEFAULTS = {
     chess = { rating = 1000, played = 0, solved = 0, streak = 0, bestStreak = 0, seen = {} },
     wordle = { hardMode = false, stats = { played = 0, wins = 0, streak = 0, maxStreak = 0, dist = { 0, 0, 0, 0, 0, 0 } } },
     connections = { progress = {}, stats = { played = 0, wins = 0, perfect = 0, streak = 0, maxStreak = 0 } },
+    sudoku = {},     -- owned by Sudoku.lua
+    crossword = {},  -- owned by Crossword.lua
+    glide = {},      -- owned by Glide.lua
     flights = {}, -- only the in-progress flight (for /reload), see Flight.lua
 }
 
@@ -497,12 +500,14 @@ local function BuildMenu()
     sub:SetPoint("TOP", heading, "BOTTOM", 0, -8)
     sub:SetText("Your progress is kept until you land, and long after.")
 
-    local cardW, cardH, gap = 612, 118, 18
+    -- two columns of cards (six games)
+    local cardW, cardH, gapX, gapY = 322, 138, 12, 12
     for i, def in ipairs(IFE.games) do
         local card = CreateFrame("Button", nil, menu)
         card.def = def
         card:SetSize(cardW, cardH)
-        card:SetPoint("TOP", 0, -100 - (i - 1) * (cardH + gap))
+        local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+        card:SetPoint("TOPLEFT", col * (cardW + gapX), -84 - row * (cardH + gapY))
         IFE.Skin(card, "panel")
         local hl = card:CreateTexture(nil, "HIGHLIGHT")
         hl:SetPoint("TOPLEFT", 6, -6); hl:SetPoint("BOTTOMRIGHT", -6, 6)
@@ -512,33 +517,36 @@ local function BuildMenu()
             hl:SetColorTexture(1, 1, 1, 0.06)
         end
 
-        -- icon in a dark slot with a Classic edge
+        -- icon in a dark slot with a Classic edge (games draw their icon in an 84x84 box)
         local slot = CreateFrame("Frame", nil, card)
-        slot:SetSize(98, 98)
-        slot:SetPoint("LEFT", 20, 0)
+        slot:SetSize(72, 72)
+        slot:SetPoint("TOPLEFT", 14, -16)
         local slotBg = slot:CreateTexture(nil, "BACKGROUND")
         slotBg:SetPoint("TOPLEFT", 3, -3); slotBg:SetPoint("BOTTOMRIGHT", -3, 3)
         slotBg:SetColorTexture(0, 0, 0, 0.45)
         IFE.Edge(slot, IFE.THEME.edge, 14)
         local icon = CreateFrame("Frame", nil, slot)
         icon:SetSize(84, 84)
+        icon:SetScale(60 / 84)
         icon:SetPoint("CENTER")
         if def.drawIcon then def.drawIcon(icon) end
 
         local title = IFE.Label(card, "GameFontNormalLarge", "heading")
-        title:SetPoint("TOPLEFT", slot, "TOPRIGHT", 20, -8)
+        title:SetPoint("TOPLEFT", slot, "TOPRIGHT", 14, -2)
         title:SetText(def.title)
         local rule = IFE.Divider(card)
         rule:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -5)
-        rule:SetWidth(cardW - 170)
-        local desc = IFE.Label(card, "GameFontHighlight", "muted")
-        desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -12)
-        desc:SetWidth(cardW - 170)
+        rule:SetWidth(cardW - 118)
+        local desc = IFE.Label(card, "GameFontHighlightSmall", "muted")
+        desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -11)
+        desc:SetWidth(cardW - 118)
         desc:SetJustifyH("LEFT")
         desc:SetText(def.description)
         card.status = IFE.Label(card, "GameFontNormalSmall", def.accent)
-        card.status:SetPoint("BOTTOMLEFT", slot, "BOTTOMRIGHT", 20, 8)
+        card.status:SetPoint("BOTTOMLEFT", 14, 14)
+        card.status:SetPoint("RIGHT", -14, 0)
         card.status:SetJustifyH("LEFT")
+        card.status:SetWordWrap(false)
 
         card:SetScript("OnClick", function() StartGame(def) end)
         menu.cards[#menu.cards + 1] = card

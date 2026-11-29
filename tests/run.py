@@ -77,4 +77,17 @@ load = lua.eval("function(s,n,ns) assert(loadstring(s,n))('InFlightEntertainment
 for f in toc:
     load(open(ROOT + f.replace("\\", "/"), encoding="utf-8").read(), f, ns)
 lua.execute(open(os.path.join(HERE, "scenario.lua")).read())
+
+# 4. one scenario file per newer game, each in a fresh runtime (tests/scenario_<game>.lua).
+#    Each must fire ADDON_LOADED/PLAYER_LOGIN itself and end by printing "<GAME> PASSED".
+for extra in sorted(glob.glob(os.path.join(HERE, "scenario_*.lua"))):
+    lua = runtime()
+    lua.execute(open(os.path.join(HERE, "mock.lua")).read())
+    ns = lua.table()
+    load = lua.eval("function(s,n,ns) assert(loadstring(s,n))('InFlightEntertainment', ns) end")
+    for f in toc:
+        load(open(ROOT + f.replace("\\", "/"), encoding="utf-8").read(), f, ns)
+    lua.execute(open(extra, encoding="utf-8").read())
+    errs = lua.eval("ERRORS and #ERRORS or 0")
+    if errs: print("ERRORS in", os.path.basename(extra), errs); bad += 1
 sys.exit(1 if bad else 0)

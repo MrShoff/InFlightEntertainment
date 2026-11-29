@@ -1,6 +1,6 @@
 ## Interface: 16001, 120100, 120105, 120107
 ## Title: In-Flight Entertainment
-## Notes: Chess puzzles, Wordle and Connections to pass the time on long flights. Type /ife to open.
+## Notes: Chess puzzles, Wordle, Connections, Sudoku, crosswords and Gryphon Glide to pass the time on long flights. Type /ife to open.
 ## Author: beecherhg
 ## Version: @project-version@
 ## SavedVariables: InFlightEntertainmentDB
@@ -11,6 +11,8 @@ Data\ChessPuzzles.lua
 Data\WordleWords.lua
 Data\ConnectionsPuzzles.lua
 Data\FlightPaths.lua
+Data\SudokuPuzzles.lua
+Data\Crosswords.lua
 
 Core.lua
 Flight.lua
@@ -19,3 +21,6 @@ Chess\ChessEngine.lua
 Chess\ChessUI.lua
 Wordle.lua
 Connections.lua
+Sudoku.lua
+Crossword.lua
+Glide.lua
