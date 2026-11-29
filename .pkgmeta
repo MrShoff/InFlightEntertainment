@@ -5,5 +5,6 @@ ignore:
   - .gitignore
   - .gitattributes
   - .pkgmeta
+  - description.md
   - tests
   - tools
