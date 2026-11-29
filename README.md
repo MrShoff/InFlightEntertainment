@@ -1,19 +1,57 @@
 # In-Flight Entertainment
 
-Something to do on the long flight-path rides between towns: **Chess Puzzles**, **Wordle** and **Connections**.
+Something to do on those long flight-path rides between towns. Take a flight and a game window pops up; land and it tucks itself away, keeping your progress for next time.
+
+**Six games:** Chess Puzzles, Wordle, Connections, Sudoku, Crossword and Gryphon Glide, all in a window styled after the classic WoW interface.
 
 ## Usage
-- The window opens automatically when you take a flight path and closes when you land (your progress is kept).
-- The **Auto-show in flight** checkbox in the top right turns that on/off (default: on).
-- `/ife` opens/closes the window any time. `/ife auto` flips the auto-show checkbox; `/ife reset` re-centres the window.
+- The window opens when you take a flight path and closes when you land. Turn this off with the **Auto-show in flight** checkbox in the top right (default: on).
+- `/ife` opens or closes the window any time.
+- `/ife auto` turns auto-show on or off.
+- `/ife reset` re-centres the window.
 - Drag the title bar to move the window. Escape closes it.
-- **Landing countdown**: while you're on a flight, the title bar shows how long until you land. WoW doesn't tell addons this, so the addon adds up the length of each leg of your route from the game's flight path data and divides by your measured flying speed. If a leg isn't in the data, it shows only the time flown so far. Hover it for details.
-- The small Twitch and X icons at the top left open a link you can copy into your browser (addons can't open web pages).
+- **Landing countdown:** during a flight, the title bar estimates how long until you land.
+  - WoW doesn't tell addons this, so the addon adds up the length of each leg of your route from the game's flight path data and divides by your measured flying speed.
+  - If a leg isn't in the data, the title bar shows only the time flown so far.
+  - Hover over it for details.
+- While a word or number game is open, your typing goes to the game. Escape and your other keys still work as normal. In combat, keyboard capture switches off automatically.
+- The small Twitch and X icons at the top left show a link you can copy into your browser. Addons can't open web pages.
 
 ## Games
-- **Chess Puzzles** (chess.com-style rated puzzles): the opponent moves first, then you find the best line. Click-click or drag to move, legal-move dots, promotion picker, green check / red X feedback, Retry, Hint, Solution, Next/Skip. Your puzzle rating adjusts Elo-style, and new puzzles are picked near your rating. Alternative checkmates are accepted.
-- **Wordle** (NYT-style): a daily word, six guesses, flip reveal, on-screen and physical keyboard, Hard Mode, statistics with guess distribution, plus unlimited **Practice** words that don't affect your stats. While Wordle is open, typing goes to the game; Escape and other keys still work normally.
-- **Connections** (NYT-style): find four groups of four; Shuffle, Deselect All, Submit, four mistakes, "One away...", results grid. There's a daily puzzle, and you can also browse every puzzle or jump to a random one you haven't played.
+
+### Chess Puzzles
+- Rated puzzles: your opponent moves first, then you find the best line.
+- Click or drag to move. Legal moves are marked with dots, and there's a promotion picker.
+- Retry, Hint, Solution and Next buttons.
+- Your puzzle rating goes up and down as you solve, and new puzzles are picked near your rating. Alternative checkmates count.
+
+### Wordle
+- A daily five-letter word with six guesses.
+- Type on your keyboard or click the on-screen keys.
+- Hard Mode, statistics with a guess distribution, and unlimited **Practice** words that don't affect your stats.
+
+### Connections
+- Sort sixteen words into four groups of four. You can make four mistakes, and the game tells you when you're "One away...".
+- A daily puzzle, plus a browser for every puzzle in the collection and a button for a random one you haven't played.
+
+### Sudoku
+- A daily puzzle and unlimited practice puzzles at **Easy**, **Medium** and **Hard**.
+- Enter numbers with the number pad or your keyboard.
+- **Notes mode** for small pencil marks. The selected square turns gold while you're writing notes, and notes clear themselves when you place a number they rule out.
+- Undo, erase, hints, conflict highlighting and an optional **Show mistakes** setting.
+- A timer that pauses while the window is closed, and best times for each difficulty.
+- Every puzzle in progress is saved, even through a `/reload`.
+
+### Crossword
+- A fresh **Daily Crossword** every day, plus a **Puzzle Archive** of every grid. The archive is colour-coded: solved, in progress, or not started.
+- Every clue is original, with a sprinkle of Azeroth.
+- Type straight into the grid. Click a square again or press Space to switch between Across and Down. Tab or Enter jumps to the next clue.
+- **Check** and **Reveal** work on a square, a word or the whole puzzle. **Clear** works on a word or the whole puzzle.
+- Timer, solve count, daily streak and best time.
+
+### Gryphon Glide
+- Tap **Space**, **W**, **Up** or the mouse to flap your gryphon's wings, and weave through the gaps between towers.
+- Each tower you pass is a point. Earn medals from **Copper Wings** up to **Arcanite Wings**, and chase your best score.
 
 ## Install
 Copy the `InFlightEntertainment` folder into your WoW Forever client's `Interface\AddOns` folder.
@@ -21,10 +59,10 @@ Copy the `InFlightEntertainment` folder into your WoW Forever client's `Interfac
 ## Credits
 - Chess puzzles: [Lichess puzzle database](https://database.lichess.org/#puzzles) (CC0).
 - Chess pieces: "cburnett" set by Colin M.L. Burnett (CC BY-SA 3.0).
-- Chess sound effects: original, synthesized for this addon (styled after chess.com's board sounds). Toggle with the Sound checkbox under the puzzle panel.
+- Chess sound effects: original, made for this addon (styled after chess.com's board sounds). Toggle them with the Sound checkbox under the puzzle panel.
 - Wordle word lists: community-compiled lists of the original Wordle answers and accepted guesses.
-- Connections puzzles: original to this addon.
+- Connections puzzles, Sudoku puzzles, crossword grids and clues, and Gryphon Glide art: original to this addon. The generators are in `tools/` (`sudoku_gen.py`, `crossword_gen.py`, `glide_art.py`).
 - Flight path lengths: from Blizzard client data (TaxiNodes / TaxiPath / TaxiPathNode, WoW Forever build 1.60.1.70959) via [wago.tools](https://wago.tools), generated by `tools/flightpaths.py`.
 
 ## License
-Code is MIT-licensed (see `LICENSE`). Chess piece images are CC BY-SA 3.0 and the puzzle data is CC0.
+Code is MIT-licensed (see `LICENSE`). Chess piece images are CC BY-SA 3.0, and the puzzle data is CC0.
