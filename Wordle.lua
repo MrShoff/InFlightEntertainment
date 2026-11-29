@@ -4,9 +4,11 @@
 -- A Practice mode adds extra words for long flights (it does not touch your daily stats).
 local _, IFE = ...
 
+-- Classic palette: dark slots in a gold-tan edge; the game colours keep their meaning
+-- (green = right spot, gold = in the word, dark = not in the word, light = unused key).
 local C = {
-    bg = "#121213", empty = "#3a3a3c", filled = "#565758", text = "#ffffff",
-    correct = "#538d4e", present = "#b59f3b", absent = "#3a3a3c", key = "#818384",
+    slot = "#16120e", empty = "#6b5a43", filled = "#d1a86e", frame = "#4a3d2c", text = "#ffffff",
+    correct = "#538d4e", present = "#b59f3b", absent = "#3a332c", key = "#857560",
 }
 local TILE, GAP = 50, 5
 local KEY_W, KEY_H, KEY_GAP, WIDE = 43, 46, 6, 65
@@ -53,10 +55,10 @@ W.__index = W
 local function MakeTile(parent)
     local t = CreateFrame("Frame", nil, parent)
     t:SetSize(TILE, TILE)
-    t.bg = IFE.Rect(t, "BACKGROUND", C.bg)
-    t.bg:SetAllPoints()
-    t.border = IFE.Border(t, C.empty, 2)
-    t.letter = IFE.Text(t, 28, C.text, IFE.FONT)
+    t.bg = IFE.Rect(t, "BACKGROUND", C.slot)
+    t.bg:SetPoint("TOPLEFT", 3, -3); t.bg:SetPoint("BOTTOMRIGHT", -3, 3)
+    t.border = IFE.Edge(t, C.empty, 14)
+    t.letter = IFE.Text(t, 28, C.text, IFE.FONT, "OUTLINE")
     t.letter:SetPoint("CENTER", 0, 0)
 
     local pop = t:CreateAnimationGroup()
@@ -82,32 +84,30 @@ end
 local function StyleTile(t, state, letter)
     t.letter:SetText(letter or "")
     if state == "empty" then
-        IFE.SetColor(t.bg, C.bg); t.border:SetShown(true); t.border:SetColor(C.empty)
+        IFE.SetColor(t.bg, C.slot); t.border:SetColor(C.empty)
     elseif state == "tbd" then
-        IFE.SetColor(t.bg, C.bg); t.border:SetShown(true); t.border:SetColor(C.filled)
+        IFE.SetColor(t.bg, C.slot); t.border:SetColor(C.filled)
     else
-        IFE.SetColor(t.bg, C[state]); t.border:SetShown(false)
+        IFE.SetColor(t.bg, C[state]); t.border:SetColor(C.frame)
     end
 end
 
 function W:Build()
     local f = self.frame
-    local bg = IFE.Rect(f, "BACKGROUND", C.bg)
-    bg:SetAllPoints()
 
     -- top bar
-    self.modeLabel = IFE.Text(f, 14, "#ffffff", IFE.FONT)
+    self.modeLabel = IFE.Label(f, "GameFontNormalLarge", "heading")
     self.modeLabel:SetPoint("TOP", 0, -6)
-    self.hardBtn = IFE.Button(f, 130, 24, "", { bg = C.bg, fg = "#d7dadc", size = 12, border = C.empty }, function() self:ToggleHard() end)
-    self.hardBtn:SetPoint("TOPLEFT", 4, -2)
+    self.hardBtn = IFE.Check(f, "Hard Mode", function() return self:IsHard() end, function() self:ToggleHard() end)
+    self.hardBtn:SetPoint("TOPLEFT", 2, -1)
     IFE.Tooltip(self.hardBtn, "Hard Mode", "Any revealed hints must be used in subsequent guesses. Can only be turned on at the start of a round.")
-    self.statsBtn = IFE.Button(f, 80, 24, "Statistics", { bg = C.bg, fg = "#d7dadc", size = 12, border = C.empty }, function() self:ShowStats() end)
-    self.statsBtn:SetPoint("TOPRIGHT", -4, -2)
-    self.practiceBtn = IFE.Button(f, 80, 24, "Practice", { bg = C.bg, fg = "#d7dadc", size = 12, border = C.empty }, function() self:TogglePractice() end)
-    self.practiceBtn:SetPoint("RIGHT", self.statsBtn, "LEFT", -6, 0)
+    self.statsBtn = IFE.Button(f, 90, 22, "Statistics", { size = 12 }, function() self:ShowStats() end)
+    self.statsBtn:SetPoint("TOPRIGHT", -2, -3)
+    self.practiceBtn = IFE.Button(f, 90, 22, "Practice", { size = 12 }, function() self:TogglePractice() end)
+    self.practiceBtn:SetPoint("RIGHT", self.statsBtn, "LEFT", -4, 0)
     IFE.Tooltip(self.practiceBtn, "Practice / Daily", "Switch between today's daily word and unlimited practice words (practice games don't count toward statistics).")
-    local sep = IFE.Rect(f, "BORDER", C.empty)
-    sep:SetPoint("TOPLEFT", 0, -30); sep:SetPoint("TOPRIGHT", 0, -30); sep:SetHeight(1)
+    local sep = IFE.Divider(f, "BORDER")
+    sep:SetPoint("TOPLEFT", 0, -30); sep:SetPoint("TOPRIGHT", 0, -30)
 
     -- grid
     local gridW = TILE * 5 + GAP * 4
@@ -149,7 +149,7 @@ function W:Build()
         local x = (kb:GetWidth() - total) / 2
         for _, k in ipairs(items) do
             local w = #k > 1 and WIDE or KEY_W
-            local b = IFE.Button(kb, w, KEY_H, k == "BACK" and "" or k, { bg = C.key, fg = "#ffffff", size = #k > 1 and 11 or 16 }, function()
+            local b = IFE.Button(kb, w, KEY_H, k == "BACK" and "" or k, { kind = "key", bg = C.key, fg = "#ffffff", size = #k > 1 and 11 or 16 }, function()
                 self:Input(k)
             end)
             b:SetPoint("TOPLEFT", x, -(r - 1) * (KEY_H + 8))
@@ -353,8 +353,7 @@ function W:ToggleHard()
 end
 
 function W:UpdateBar()
-    self.hardBtn:SetLabel("Hard Mode: " .. (self:IsHard() and "ON" or "OFF"))
-    self.hardBtn.text:SetTextColor(IFE.Hex(self:IsHard() and "#6aaa64" or "#d7dadc"))
+    self.hardBtn:Refresh()
     if self.mode == "daily" then
         self.modeLabel:SetText(string.format("Daily Wordle  #%d", self.puzzleNumber))
         self.practiceBtn:SetLabel("Practice")
@@ -423,52 +422,50 @@ function W:BuildStats()
     p:SetPoint("CENTER", 0, 10)
     p:SetFrameLevel(self.frame:GetFrameLevel() + 30)
     p:EnableMouse(true)
-    local bg = IFE.Rect(p, "BACKGROUND", "#121213")
-    bg:SetAllPoints()
-    IFE.Border(p, "#1a1a1b", 1)
-    local sh = IFE.Rect(p, "BACKGROUND", "#000000", 0.6, -1)
-    sh:SetPoint("TOPLEFT", -4, 4); sh:SetPoint("BOTTOMRIGHT", 4, -4)
-    local close = IFE.Button(p, 24, 24, "X", { bg = "#121213", fg = "#d7dadc", size = 14 }, function() p:Hide() end)
-    close:SetPoint("TOPRIGHT", -8, -8)
+    IFE.Skin(p, "window")
+    local close = IFE.CloseButton(p, function() p:Hide() end)
+    close:SetPoint("TOPRIGHT", -4, -4)
 
-    local title = IFE.Text(p, 14, "#ffffff", IFE.FONT)
-    title:SetPoint("TOP", 0, -24)
-    title:SetText("STATISTICS")
+    local title = IFE.Label(p, "GameFontNormalLarge", "heading")
+    title:SetPoint("TOP", 0, -22)
+    title:SetText("Statistics")
     p.nums = {}
     local labels = { "Played", "Win %", "Current\nStreak", "Max\nStreak" }
     for i, l in ipairs(labels) do
-        local n = IFE.Text(p, 30, "#ffffff", IFE.FONT)
-        n:SetPoint("TOP", p, "TOPLEFT", 85 + (i - 1) * 90, -50)
-        local lt = IFE.Text(p, 11, "#ffffff", IFE.FONT)
+        local n = IFE.Label(p, "GameFontHighlightHuge")
+        n:SetPoint("TOP", p, "TOPLEFT", 85 + (i - 1) * 90, -52)
+        local lt = IFE.Label(p, "GameFontHighlightSmall", "muted")
         lt:SetPoint("TOP", n, "BOTTOM", 0, -4)
         lt:SetText(l)
         p.nums[i] = n
     end
-    local dt = IFE.Text(p, 14, "#ffffff", IFE.FONT)
+    local dt = IFE.Label(p, "GameFontNormal", "heading")
     dt:SetPoint("TOP", 0, -145)
-    dt:SetText("GUESS DISTRIBUTION")
+    dt:SetText("Guess Distribution")
+    local rule = IFE.Divider(p)
+    rule:SetPoint("TOPLEFT", 36, -162); rule:SetPoint("TOPRIGHT", -36, -162)
     p.bars = {}
     for i = 1, 6 do
         local y = -172 - (i - 1) * 26
-        local num = IFE.Text(p, 13, "#ffffff", IFE.FONT)
+        local num = IFE.Label(p, "GameFontHighlight")
         num:SetPoint("TOPLEFT", 60, y - 3)
         num:SetText(tostring(i))
-        local bar = IFE.Rect(p, "ARTWORK", C.absent)
+        local bar = IFE.Bar(p, C.key)
         bar:SetPoint("TOPLEFT", 76, y)
         bar:SetHeight(20)
-        local v = IFE.Text(p, 12, "#ffffff", IFE.FONT)
+        local v = IFE.Label(p, "GameFontHighlightSmall")
         v:SetPoint("RIGHT", bar, "RIGHT", -6, 0)
         p.bars[i] = { bar = bar, value = v }
     end
-    local nt = IFE.Text(p, 12, "#ffffff", IFE.FONT)
-    nt:SetPoint("BOTTOMLEFT", 40, 52)
-    nt:SetText("NEXT WORDLE")
-    p.countdown = IFE.Text(p, 26, "#ffffff", IFE.FONT)
+    local nt = IFE.Label(p, "GameFontNormal", "heading")
+    nt:SetPoint("BOTTOMLEFT", 40, 58)
+    nt:SetText("Next Wordle")
+    p.countdown = IFE.Label(p, "GameFontHighlightHuge")
     p.countdown:SetPoint("TOPLEFT", nt, "BOTTOMLEFT", 0, -6)
-    p.play = IFE.Button(p, 170, 40, "Play Practice Word", { bg = C.correct, fg = "#ffffff", size = 13 }, function()
+    p.play = IFE.Button(p, 170, 28, "Play Practice Word", { size = 13 }, function()
         p:Hide(); self:LoadPractice()
     end)
-    p.play:SetPoint("BOTTOMRIGHT", -36, 30)
+    p.play:SetPoint("BOTTOMRIGHT", -36, 34)
     p.elapsed = 0
     p:SetScript("OnUpdate", function(_, e)
         p.elapsed = p.elapsed + e
@@ -498,7 +495,7 @@ function W:ShowStats()
     for i = 1, 6 do
         local b = p.bars[i]
         b.bar:SetWidth(math.max(22, 300 * s.dist[i] / most))
-        IFE.SetColor(b.bar, i == highlight and C.correct or C.absent)
+        IFE.TintBar(b.bar, i == highlight and C.correct or C.key)
         b.value:SetText(tostring(s.dist[i]))
     end
     p.play:SetLabel(self.mode == "practice" and "New Practice Word" or "Play Practice Word")
@@ -540,7 +537,7 @@ IFE:RegisterGame({
         return "Today's word is waiting"
     end,
     drawIcon = function(icon)
-        local cols = { C.correct, C.present, C.absent, C.correct, C.correct, C.correct, C.present, C.absent, C.correct }
+        local cols = { C.correct, C.present, C.key, C.correct, C.correct, C.correct, C.present, C.key, C.correct }
         for i = 0, 8 do
             local t = IFE.Rect(icon, "ARTWORK", cols[i + 1])
             t:SetSize(25, 25)

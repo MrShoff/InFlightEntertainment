@@ -15,6 +15,7 @@ local DEFAULTS = {
     chess = { rating = 1000, played = 0, solved = 0, streak = 0, bestStreak = 0, seen = {} },
     wordle = { hardMode = false, stats = { played = 0, wins = 0, streak = 0, maxStreak = 0, dist = { 0, 0, 0, 0, 0, 0 } } },
     connections = { progress = {}, stats = { played = 0, wins = 0, perfect = 0, streak = 0, maxStreak = 0 } },
+    flights = {}, -- only the in-progress flight (for /reload), see Flight.lua
 }
 
 local function ApplyDefaults(dst, src)
@@ -71,73 +72,328 @@ function IFE.Border(frame, hex, size, layer)
     return border
 end
 
--- Flat button. style = { bg, fg, border, hover, disabledBg, disabledFg, font, size }
+---------------------------------------------------------------------------
+-- WoW Classic look: Blizzard dialog/tooltip art, red panel buttons, checkboxes and
+-- the game's own fonts. Every piece of Blizzard art is checked with HasArt() and
+-- falls back to plain tinted textures if a client doesn't ship it.
+---------------------------------------------------------------------------
+IFE.THEME = {
+    window = { .245, .228, .207 }, sidebar = { .268, .237, .199 }, panel = { .184, .174, .166 },
+    button = { .34, .29, .24 }, edge = { .82, .66, .43 }, heading = { 1, .82, 0 },
+    selected = { .52, .32, .08 }, muted = { .92, .86, .72 }, row = { .45, .36, .22, .3 },
+    header = { .19, .125, .075 }, white = { 1, 1, 1 }, disabled = { .5, .5, .5 },
+}
+local T = IFE.THEME
+local WHITE = "Interface\\Buttons\\WHITE8X8"
+local ART = {
+    dialogBg = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    dialogEdge = "Interface\\DialogFrame\\UI-DialogBox-Border",
+    tipBg = "Interface\\Tooltips\\UI-Tooltip-Background",
+    tipEdge = "Interface\\Tooltips\\UI-Tooltip-Border",
+    btnUp = "Interface\\Buttons\\UI-Panel-Button-Up",
+    btnDown = "Interface\\Buttons\\UI-Panel-Button-Down",
+    btnDisabled = "Interface\\Buttons\\UI-Panel-Button-Disabled",
+    btnHighlight = "Interface\\Buttons\\UI-Panel-Button-Highlight",
+    checkUp = "Interface\\Buttons\\UI-CheckBox-Up",
+    checkDown = "Interface\\Buttons\\UI-CheckBox-Down",
+    checkHighlight = "Interface\\Buttons\\UI-CheckBox-Highlight",
+    check = "Interface\\Buttons\\UI-CheckBox-Check",
+    closeUp = "Interface\\Buttons\\UI-Panel-MinimizeButton-Up",
+    closeDown = "Interface\\Buttons\\UI-Panel-MinimizeButton-Down",
+    closeHighlight = "Interface\\Buttons\\UI-Panel-MinimizeButton-Highlight",
+    rowHighlight = "Interface\\QuestFrame\\UI-QuestTitleHighlight",
+    statusBar = "Interface\\TargetingFrame\\UI-StatusBar",
+}
+IFE.ART = ART
+
+-- Does this client ship the file? (no lookup API -> assume yes)
+local artCache = {}
+IFE.artCache = artCache
+function IFE.HasArt(path)
+    if artCache[path] == nil then
+        local ok = true
+        if GetFileIDFromPath then ok = GetFileIDFromPath(path) ~= nil end
+        artCache[path] = ok
+    end
+    return artCache[path]
+end
+
+local function RGB(c) if type(c) == "string" then return IFE.Hex(c) end return c[1], c[2], c[3] end
+IFE.RGB = RGB
+
+-- Give any frame the backdrop API (Midnight frames need BackdropTemplateMixin).
+function IFE.Backdropify(f)
+    if f.SetBackdrop then return true end
+    if BackdropTemplateMixin and Mixin then
+        Mixin(f, BackdropTemplateMixin)
+        f:HookScript("OnSizeChanged", f.OnBackdropSizeChanged)
+        return true
+    end
+    return false
+end
+
+-- Warm, softly vignetted surface (texture shared with AHSteals), tinted to a palette color.
+function IFE.Surface(tex, rgb, alpha)
+    local r, g, b = RGB(rgb)
+    -- addon files have no game file ID, so this is loaded directly (no HasArt check)
+    tex:SetTexture(IFE.MEDIA .. "ClassicSurface")
+    tex:SetVertexColor(r, g, b, alpha or 1)
+    return tex
+end
+
+-- Paint a frame as a Classic panel: a warm solid surface under Blizzard's dialog (or
+-- tooltip) background, framed by the gold-tan border. role = window | panel | sidebar | button.
+function IFE.Skin(f, role, opts)
+    opts = opts or {}
+    local base = T[role or "panel"] or T.panel
+    local inset = opts.inset or 4
+    local surface = f:CreateTexture(nil, "BACKGROUND", nil, -8)
+    surface:SetPoint("TOPLEFT", inset, -inset); surface:SetPoint("BOTTOMRIGHT", -inset, inset)
+    IFE.Surface(surface, base, opts.alpha)
+    f.surface = surface
+    local tip = opts.tooltip
+    local bg, edge = tip and ART.tipBg or ART.dialogBg, tip and ART.tipEdge or ART.dialogEdge
+    if IFE.HasArt(edge) and IFE.Backdropify(f) then
+        local size = opts.edgeSize or (tip and 16 or 20)
+        local ins = math.floor(size / 4)
+        f:SetBackdrop({ bgFile = IFE.HasArt(bg) and bg or WHITE, edgeFile = edge, edgeSize = size,
+            tile = true, tileSize = tip and 16 or 32, insets = { left = ins, right = ins, top = ins, bottom = ins } })
+        f:SetBackdropColor(1, .95, .86, opts.bgAlpha or .12)
+        f:SetBackdropBorderColor(RGB(opts.edge or T.edge))
+    else
+        f.fallbackBorder = IFE.Border(f, "#d1a86e", 1)
+    end
+    return f
+end
+
+-- Classic tooltip-style edge around a tile or slot. Same API as IFE.Border
+-- (:SetColor(hex or {r,g,b}, a), :SetShown(bool)).
+function IFE.Edge(f, color, size)
+    if IFE.HasArt(ART.tipEdge) and IFE.Backdropify(f) then
+        f:SetBackdrop({ edgeFile = ART.tipEdge, edgeSize = size or 12 })
+        local e = { frame = f, color = color or T.edge }
+        function e:SetColor(c, a)
+            self.color, self.alpha = c, a
+            local r, g, b = RGB(c)
+            self.frame:SetBackdropBorderColor(r, g, b, a or 1)
+        end
+        function e:SetShown(s)
+            if s then local r, g, b = RGB(self.color); self.frame:SetBackdropBorderColor(r, g, b, self.alpha or 1)
+            else self.frame:SetBackdropBorderColor(0, 0, 0, 0) end
+        end
+        e:SetColor(e.color)
+        return e
+    end
+    local b = IFE.Border(f, "#d1a86e", 1)
+    function b:SetColor(c, a)
+        local r, g, bl = RGB(c)
+        for _, x in ipairs(self.edges) do x:SetColorTexture(r, g, bl, a or 1) end
+    end
+    b:SetColor(color or T.edge)
+    return b
+end
+
+-- FontString from a Blizzard font object (GameFontNormal = gold, GameFontHighlight = white).
+-- color: optional theme role name ("heading", "muted"...), hex string or {r,g,b}.
+function IFE.Label(parent, fontObject, color, layer)
+    fontObject = fontObject or "GameFontNormal"
+    if not _G[fontObject] and _G.GameFontNormal then fontObject = "GameFontNormal" end -- unknown font object
+    local fs = parent:CreateFontString(nil, layer or "OVERLAY", fontObject)
+    if color then fs:SetTextColor(RGB(T[color] or color)) end
+    fs:SetWordWrap(true)
+    return fs
+end
+
+-- Thin gold divider line, like the rules in Blizzard's own panels.
+function IFE.Divider(parent, layer)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK")
+    t:SetColorTexture(T.heading[1], T.heading[2], T.heading[3], .42)
+    t:SetHeight(1)
+    return t
+end
+
+-- Blizzard status-bar texture tinted with a colour (bar charts).
+function IFE.Bar(parent, hex, layer)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK")
+    if IFE.HasArt(ART.statusBar) then
+        t:SetTexture(ART.statusBar)
+        t.tinted = true
+    end
+    IFE.TintBar(t, hex)
+    return t
+end
+function IFE.TintBar(t, hex)
+    if t.tinted then local r, g, b = IFE.Hex(hex); t:SetVertexColor(r, g, b, 1) else IFE.SetColor(t, hex) end
+end
+
+local function FontFor(size)
+    if size >= 15 then return "GameFontNormalLarge" end
+    if size >= 13 then return "GameFontNormal" end
+    return "GameFontNormalSmall"
+end
+
+-- Three-slice Blizzard red panel button art (the UIPanelButtonTemplate look).
+local function PanelArt(b, h)
+    local cap = math.floor(12 * h / 22 + 0.5)
+    local l, m, r = b:CreateTexture(nil, "BACKGROUND"), b:CreateTexture(nil, "BACKGROUND"), b:CreateTexture(nil, "BACKGROUND")
+    l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(cap)
+    r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(cap)
+    m:SetPoint("TOPLEFT", l, "TOPRIGHT"); m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+    b.art = { l, m, r }
+    function b:SetArt(path)
+        for _, t in ipairs(self.art) do t:SetTexture(path) end
+        l:SetTexCoord(0, 0.09375, 0, 0.6875); m:SetTexCoord(0.09375, 0.53125, 0, 0.6875); r:SetTexCoord(0.53125, 0.625, 0, 0.6875)
+    end
+    b:SetArt(ART.btnUp)
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetTexture(ART.btnHighlight)
+    hl:SetTexCoord(0, 0.625, 0, 0.6875)
+    hl:SetBlendMode("ADD")
+    b.hl = hl
+end
+
+-- Button. Default: Blizzard red panel button with gold GameFont text (white on hover).
+-- style.kind = "key": a coloured key (b.bg keeps its game colour) inside a Classic edge.
+-- style = { kind, size, bg, fg, font }
 function IFE.Button(parent, w, h, label, style, onClick)
     style = style or {}
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, h)
     b.style = style
-    b.bg = IFE.Rect(b, "BACKGROUND", style.bg or "#3a3a3c")
-    b.bg:SetAllPoints()
-    if style.border then b.border = IFE.Border(b, style.border, style.borderSize or 1) end
-    b.hl = IFE.Rect(b, "HIGHLIGHT", style.hover or "#ffffff", style.hoverAlpha or 0.08)
-    b.hl:SetAllPoints()
-    b.text = IFE.Text(b, style.size or 13, style.fg or "#ffffff", style.font or IFE.FONT)
-    b.text:SetPoint("CENTER")
+    local size = style.size or 13
+    local panel = style.kind ~= "key" and IFE.HasArt(ART.btnUp)
+    b.panel = panel
+    if panel then
+        PanelArt(b, h)
+        b.text = IFE.Label(b, FontFor(size))
+        b.fg = T.heading
+    else
+        b.bg = IFE.Rect(b, "BACKGROUND", style.bg or "#5a4a3a")
+        b.bg:SetPoint("TOPLEFT", 3, -3); b.bg:SetPoint("BOTTOMRIGHT", -3, 3)
+        b.border = IFE.Edge(b, T.edge, 12)
+        b.hl = IFE.Rect(b, "HIGHLIGHT", "#ffffff", 0.14)
+        b.hl:SetAllPoints(b.bg)
+        b.text = IFE.Text(b, size, nil, style.font or IFE.FONT, "OUTLINE")
+        b.fg = { IFE.Hex(style.fg or "#ffffff") }
+    end
+    local dy = panel and 1 or 0
+    b.text:SetPoint("CENTER", 0, dy)
+    b.text:SetWordWrap(false)
     b.text:SetText(label or "")
+    b.text:SetTextColor(RGB(b.fg))
     b:SetScript("OnClick", function(self, ...) if onClick then onClick(self, ...) end end)
-    b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.text:SetPoint("CENTER", 0, -1) end end)
-    b:SetScript("OnMouseUp", function(self) self.text:SetPoint("CENTER") end)
+    b:SetScript("OnMouseDown", function(self)
+        if not self:IsEnabled() then return end
+        if self.SetArt then self:SetArt(ART.btnDown) end
+        self.text:SetPoint("CENTER", 1, dy - 2)
+    end)
+    b:SetScript("OnMouseUp", function(self)
+        if self.SetArt then self:SetArt(self:IsEnabled() and ART.btnUp or ART.btnDisabled) end
+        self.text:SetPoint("CENTER", 0, dy)
+    end)
+    b:SetScript("OnEnter", function(self) if self:IsEnabled() and self.panel then self.text:SetTextColor(1, 1, 1) end end)
+    b:SetScript("OnLeave", function(self) if self:IsEnabled() then self.text:SetTextColor(RGB(self.fg)) end end)
     function b:SetLabel(t) self.text:SetText(t) end
-    function b:SetStyleColors(bgHex, fgHex, borderHex)
-        if bgHex then IFE.SetColor(self.bg, bgHex) end
-        if fgHex then self.text:SetTextColor(IFE.Hex(fgHex)) end
-        if borderHex and self.border then self.border:SetColor(borderHex) end
+    function b:SetStyleColors(bgHex, fgHex)
+        if bgHex and self.bg then IFE.SetColor(self.bg, bgHex) end
+        if fgHex then self.fg = { IFE.Hex(fgHex) }; self.text:SetTextColor(RGB(self.fg)) end
     end
     hooksecurefunc(b, "SetEnabled", function(self, enabled)
-        local s = self.style
-        if enabled then
-            IFE.SetColor(self.bg, s.bg or "#3a3a3c"); self.text:SetTextColor(IFE.Hex(s.fg or "#ffffff"))
-            if self.border then self.border:SetColor(s.border) end
-        else
-            IFE.SetColor(self.bg, s.disabledBg or s.bg or "#3a3a3c"); self.text:SetTextColor(IFE.Hex(s.disabledFg or "#888888"))
-            if self.border then self.border:SetColor(s.disabledBorder or s.disabledFg or "#888888") end
-        end
+        if self.SetArt then self:SetArt(enabled and ART.btnUp or ART.btnDisabled) end
+        self.text:SetTextColor(RGB(enabled and self.fg or T.disabled))
+        if self.bg then self.bg:SetAlpha(enabled and 1 or 0.5) end
     end)
+    return b
+end
+
+-- Blizzard checkbox with a label. On = gold check + gold label; off = empty box + grey label.
+-- get() returns the current state; onClick(box) flips it, then the box re-reads get().
+function IFE.Check(parent, label, get, onClick, labelOnLeft)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(26, 26)
+    b.box = b:CreateTexture(nil, "ARTWORK")
+    b.box:SetAllPoints()
+    b.mark = b:CreateTexture(nil, "OVERLAY")
+    b.mark:SetAllPoints()
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    local art = IFE.HasArt(ART.checkUp) and IFE.HasArt(ART.check)
+    if art then
+        b.box:SetTexture(ART.checkUp)
+        b.mark:SetTexture(ART.check)
+        hl:SetTexture(ART.checkHighlight); hl:SetBlendMode("ADD")
+    else
+        b.box:SetColorTexture(0, 0, 0, .6); IFE.Border(b, "#d1a86e", 1)
+        b.mark:SetTexture(IFE.MEDIA .. "circle"); b.mark:SetVertexColor(RGB(T.heading))
+        b.mark:ClearAllPoints(); b.mark:SetPoint("TOPLEFT", 7, -7); b.mark:SetPoint("BOTTOMRIGHT", -7, 7)
+        hl:SetColorTexture(1, 1, 1, .12)
+    end
+    b.text = IFE.Label(b, "GameFontNormalSmall")
+    if labelOnLeft then b.text:SetPoint("RIGHT", b, "LEFT", 0, 1) else b.text:SetPoint("LEFT", b, "RIGHT", 0, 1) end
+    b.text:SetText(label)
+    local lw = b.text:GetStringWidth() + 4
+    b:SetHitRectInsets(labelOnLeft and -lw or 0, labelOnLeft and 0 or -lw, 0, 0) -- the label is clickable too
+    function b:Refresh()
+        local on = get() and true or false
+        self.checked = on
+        self.mark:SetShown(on)
+        self.text:SetTextColor(RGB(on and T.heading or T.disabled))
+    end
+    b:SetScript("OnMouseDown", function(self) if art then self.box:SetTexture(ART.checkDown) end end)
+    b:SetScript("OnMouseUp", function(self) if art then self.box:SetTexture(ART.checkUp) end end)
+    b:SetScript("OnClick", function(self)
+        if onClick then onClick(self) end
+        self:Refresh()
+    end)
+    b:Refresh()
+    return b
+end
+
+-- Classic red "X" close button for a dialog corner.
+function IFE.CloseButton(parent, onClick)
+    local b
+    if IFE.HasArt(ART.closeUp) then
+        b = CreateFrame("Button", nil, parent)
+        b:SetSize(32, 32)
+        b:SetNormalTexture(ART.closeUp)
+        b:SetPushedTexture(ART.closeDown)
+        b:SetHighlightTexture(ART.closeHighlight, "ADD")
+    else
+        b = CreateFrame("Button", nil, parent, "UIPanelCloseButton")
+    end
+    b:SetScript("OnClick", function(self) if onClick then onClick(self) end end)
     return b
 end
 
 function IFE.Tooltip(frame, title, body)
     frame:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText(type(title) == "function" and title() or title, 1, 1, 1)
-        if body then GameTooltip:AddLine(type(body) == "function" and body() or body, nil, nil, nil, true) end
+        GameTooltip:SetText(type(title) == "function" and title() or title, T.heading[1], T.heading[2], T.heading[3])
+        if body then GameTooltip:AddLine(type(body) == "function" and body() or body, T.muted[1], T.muted[2], T.muted[3], true) end
         GameTooltip:Show()
     end)
     frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
--- NYT-style toast: dark rounded-ish box that fades out
+-- Message toast in a Blizzard tooltip box that fades out.
 function IFE.Toast(parent)
     local f = CreateFrame("Frame", nil, parent)
     f:SetFrameLevel(parent:GetFrameLevel() + 50)
-    f:SetSize(10, 36)
-    f.bg = IFE.Rect(f, "BACKGROUND", "#ffffff")
-    f.bg:SetAllPoints()
-    f.text = IFE.Text(f, 14, "#000000", IFE.FONT)
-    f.text:SetPoint("CENTER")
+    f:SetSize(10, 38)
+    IFE.Skin(f, "header", { tooltip = true, bgAlpha = .9, inset = 3 })
+    f.text = IFE.Label(f, "GameFontHighlight")
+    f.text:SetPoint("CENTER", 0, 0)
     f:Hide()
     local anim = f:CreateAnimationGroup()
     local fade = anim:CreateAnimation("Alpha")
     fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetDuration(0.3)
     anim:SetScript("OnFinished", function() f:Hide(); f:SetAlpha(1) end)
     f.anim, f.fade = anim, fade
-    function f:Show_(msg, duration, dark)
+    function f:Show_(msg, duration)
         self.anim:Stop(); self:SetAlpha(1)
-        IFE.SetColor(self.bg, dark and "#000000" or "#ffffff")
-        self.text:SetTextColor(IFE.Hex(dark and "#ffffff" or "#000000"))
         self.text:SetText(msg)
-        self:SetWidth(self.text:GetStringWidth() + 32)
+        self:SetWidth(self.text:GetStringWidth() + 36)
         self:Show()
         self.token = (self.token or 0) + 1
         local token = self.token
@@ -170,7 +426,7 @@ function IFE.SecondsUntilMidnight()
 end
 
 function IFE.Print(msg)
-    print("|cff4fc3f7In-Flight Entertainment:|r " .. msg)
+    print("|cffffd100In-Flight Entertainment:|r " .. msg)
 end
 
 ---------------------------------------------------------------------------
@@ -189,12 +445,7 @@ local activeGame
 IFE.instances = {}
 
 local function UpdateToggle()
-    if not toggle then return end
-    local on = IFE.db.autoShow
-    IFE.SetColor(toggle.track, on and "#538d4e" or "#58585a")
-    toggle.knob:ClearAllPoints()
-    toggle.knob:SetPoint(on and "RIGHT" or "LEFT", toggle.track, on and "RIGHT" or "LEFT", on and -2 or 2, 0)
-    toggle.state:SetText(on and "ON" or "OFF")
+    if toggle then toggle:Refresh() end
 end
 
 local function ShowMenu()
@@ -207,6 +458,7 @@ local function ShowMenu()
     end
     activeGame = nil
     backButton:Hide()
+    if IFE.Links then IFE.Links:Place() end
     titleText:SetText("In-Flight Entertainment")
     menu:Show()
     for _, card in ipairs(menu.cards) do
@@ -228,6 +480,7 @@ local function StartGame(def)
     activeGame = def
     titleText:SetText(def.title)
     backButton:Show()
+    if IFE.Links then IFE.Links:Place() end
     inst.frame:Show()
     if inst.OnShow then inst:OnShow() end
 end
@@ -237,10 +490,10 @@ local function BuildMenu()
     menu:SetAllPoints()
     menu.cards = {}
 
-    local heading = IFE.Text(menu, 22, "#ffffff", IFE.FONT)
-    heading:SetPoint("TOP", 0, -26)
+    local heading = IFE.Label(menu, "GameFontNormalHuge", "heading")
+    heading:SetPoint("TOP", 0, -22)
     heading:SetText("Pick a game for the trip")
-    local sub = IFE.Text(menu, 13, "#a8a8a8", IFE.FONT)
+    local sub = IFE.Label(menu, "GameFontHighlight", "muted")
     sub:SetPoint("TOP", heading, "BOTTOM", 0, -8)
     sub:SetText("Your progress is kept until you land, and long after.")
 
@@ -250,29 +503,41 @@ local function BuildMenu()
         card.def = def
         card:SetSize(cardW, cardH)
         card:SetPoint("TOP", 0, -100 - (i - 1) * (cardH + gap))
-        local bg = IFE.Rect(card, "BACKGROUND", "#232325")
-        bg:SetAllPoints()
-        IFE.Border(card, "#3a3a3c")
-        local hl = IFE.Rect(card, "HIGHLIGHT", "#ffffff", 0.06)
-        hl:SetAllPoints()
-        local stripe = IFE.Rect(card, "ARTWORK", def.accent)
-        stripe:SetPoint("TOPLEFT"); stripe:SetPoint("BOTTOMLEFT"); stripe:SetWidth(8)
+        IFE.Skin(card, "panel")
+        local hl = card:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetPoint("TOPLEFT", 6, -6); hl:SetPoint("BOTTOMRIGHT", -6, 6)
+        if IFE.HasArt(IFE.ART.rowHighlight) then
+            hl:SetTexture(IFE.ART.rowHighlight); hl:SetBlendMode("ADD"); hl:SetAlpha(0.45)
+        else
+            hl:SetColorTexture(1, 1, 1, 0.06)
+        end
 
-        local icon = CreateFrame("Frame", nil, card)
+        -- icon in a dark slot with a Classic edge
+        local slot = CreateFrame("Frame", nil, card)
+        slot:SetSize(98, 98)
+        slot:SetPoint("LEFT", 20, 0)
+        local slotBg = slot:CreateTexture(nil, "BACKGROUND")
+        slotBg:SetPoint("TOPLEFT", 3, -3); slotBg:SetPoint("BOTTOMRIGHT", -3, 3)
+        slotBg:SetColorTexture(0, 0, 0, 0.45)
+        IFE.Edge(slot, IFE.THEME.edge, 14)
+        local icon = CreateFrame("Frame", nil, slot)
         icon:SetSize(84, 84)
-        icon:SetPoint("LEFT", 28, 0)
+        icon:SetPoint("CENTER")
         if def.drawIcon then def.drawIcon(icon) end
 
-        local title = IFE.Text(card, 20, "#ffffff", IFE.FONT)
-        title:SetPoint("TOPLEFT", icon, "TOPRIGHT", 24, -6)
+        local title = IFE.Label(card, "GameFontNormalLarge", "heading")
+        title:SetPoint("TOPLEFT", slot, "TOPRIGHT", 20, -8)
         title:SetText(def.title)
-        local desc = IFE.Text(card, 13, "#c8c8c8", IFE.FONT)
-        desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-        desc:SetWidth(cardW - 160)
+        local rule = IFE.Divider(card)
+        rule:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -5)
+        rule:SetWidth(cardW - 170)
+        local desc = IFE.Label(card, "GameFontHighlight", "muted")
+        desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -12)
+        desc:SetWidth(cardW - 170)
         desc:SetJustifyH("LEFT")
         desc:SetText(def.description)
-        card.status = IFE.Text(card, 12, def.accent, IFE.FONT)
-        card.status:SetPoint("BOTTOMLEFT", icon, "BOTTOMRIGHT", 24, 4)
+        card.status = IFE.Label(card, "GameFontNormalSmall", def.accent)
+        card.status:SetPoint("BOTTOMLEFT", slot, "BOTTOMRIGHT", 20, 8)
         card.status:SetJustifyH("LEFT")
 
         card:SetScript("OnClick", function() StartGame(def) end)
@@ -297,11 +562,9 @@ local function BuildFrame()
     end
     table.insert(UISpecialFrames, frame:GetName()) -- Escape closes it
 
-    local bg = IFE.Rect(frame, "BACKGROUND", "#121213", 0.97)
-    bg:SetAllPoints()
-    IFE.Border(frame, "#3a3a3c", 1)
+    IFE.Skin(frame, "window")
 
-    -- header (drag to move)
+    -- header (drag to move): a darker band across the top of the dialog, gold title
     local header = CreateFrame("Frame", nil, frame)
     header:SetPoint("TOPLEFT"); header:SetPoint("TOPRIGHT")
     header:SetHeight(IFE.HEADER)
@@ -313,45 +576,36 @@ local function BuildFrame()
         local a, _, rp, x, y = frame:GetPoint()
         IFE.db.point = { a, "UIParent", rp, x, y }
     end)
-    local hbg = IFE.Rect(header, "BACKGROUND", "#1b1b1d")
-    hbg:SetAllPoints()
-    local line = IFE.Rect(header, "BORDER", "#3a3a3c")
-    line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT"); line:SetHeight(1)
+    local band = header:CreateTexture(nil, "BACKGROUND", nil, -1)
+    band:SetPoint("TOPLEFT", 6, -5); band:SetPoint("BOTTOMRIGHT", -6, 2)
+    IFE.Surface(band, IFE.THEME.header)
+    local line = IFE.Divider(header, "BORDER")
+    line:SetPoint("BOTTOMLEFT", 6, 2); line:SetPoint("BOTTOMRIGHT", -6, 2)
 
-    titleText = IFE.Text(header, 16, "#ffffff", IFE.FONT)
+    titleText = IFE.Label(header, "GameFontHighlightLarge", "heading")
     titleText:SetPoint("CENTER", 0, 0)
     titleText:SetText("In-Flight Entertainment")
+    if IFE.Flight then IFE.Flight:Attach(header, titleText) end -- landing countdown under the title
 
-    backButton = IFE.Button(header, 120, 26, "< Back to Menu", { bg = "#1b1b1d", fg = "#e0e0e0", size = 12, border = "#4a4a4c" }, ShowMenu)
-    backButton:SetPoint("LEFT", 8, 0)
+    backButton = IFE.Button(header, 120, 22, "< Back to Menu", { size = 12 }, ShowMenu)
+    backButton:SetPoint("LEFT", 12, -1)
     backButton:Hide()
 
-    local close = IFE.Button(header, 26, 26, "X", { bg = "#1b1b1d", fg = "#c8c8c8", size = 14 }, function() frame:Hide() end)
-    close:SetPoint("RIGHT", -7, 0)
+    local close = IFE.CloseButton(header, function() frame:Hide() end)
+    close:SetPoint("RIGHT", -3, -1)
 
-    -- Auto-show toggle switch (top right)
-    toggle = CreateFrame("Button", nil, header)
-    toggle:SetSize(200, 26)
-    toggle:SetPoint("RIGHT", close, "LEFT", -8, 0)
-    toggle.track = IFE.Rect(toggle, "ARTWORK", "#538d4e")
-    toggle.track:SetSize(36, 18)
-    toggle.track:SetPoint("RIGHT", 0, 0)
-    toggle.knob = toggle:CreateTexture(nil, "OVERLAY")
-    toggle.knob:SetTexture(IFE.MEDIA .. "circle")
-    toggle.knob:SetSize(14, 14)
-    toggle.state = IFE.Text(toggle, 10, "#ffffff", IFE.FONT)
-    toggle.state:SetPoint("RIGHT", toggle.track, "LEFT", -6, 0)
-    local label = IFE.Text(toggle, 12, "#c8c8c8", IFE.FONT)
-    label:SetPoint("RIGHT", toggle.state, "LEFT", -6, 0)
-    label:SetText("Auto-show in flight")
-    toggle:SetScript("OnClick", function()
+    -- Auto-show checkbox (top right)
+    toggle = IFE.Check(header, "Auto-show in flight", function() return IFE.db.autoShow end, function()
         IFE.db.autoShow = not IFE.db.autoShow
-        UpdateToggle()
-    end)
+    end, true)
+    toggle:SetPoint("RIGHT", close, "LEFT", -2, 0)
     IFE.Tooltip(toggle, "Auto-show in flight", function()
-        return "When ON, this window opens automatically when you take a flight path and closes when you land.\nType /ife to open it any time."
+        return "When checked, this window opens automatically when you take a flight path and closes when you land.\nType /ife to open it any time."
     end)
     UpdateToggle()
+    IFE.autoToggle = toggle
+
+    if IFE.Links then IFE.Links:Attach(frame, header, backButton) end -- Twitch / X icons (left side)
 
     content = CreateFrame("Frame", nil, frame)
     content:SetPoint("TOPLEFT", 12, -IFE.HEADER - 10)
@@ -388,15 +642,22 @@ end
 ---------------------------------------------------------------------------
 local onTaxi = false
 local function CheckTaxi()
-    local now = UnitOnTaxi("player") and true or false
+    if not frame then return end -- the window is built at PLAYER_LOGIN
+    local taxi = UnitOnTaxi("player") and true or false
+    local F = IFE.Flight
+    if F and not taxi then F.landedBySpeed = false end
+    -- backup: UnitOnTaxi can stay on after landing; Flight.lua then reports landing by speed
+    local now = taxi and not (F and F.landedBySpeed)
     if now == onTaxi then return end
     onTaxi = now
     if now then
+        if IFE.Flight then IFE.Flight:TaxiStarted() end
         if IFE.db.autoShow and not frame:IsShown() then
             frame:Show()
             IFE.autoShown = true
         end
     else
+        if IFE.Flight then IFE.Flight:TaxiEnded() end
         if IFE.autoShown and IFE.db.autoHide and frame:IsShown() then
             frame:Hide()
             IFE.Print("Welcome to your destination! Type |cffffffff/ife|r to keep playing.")
@@ -404,6 +665,7 @@ local function CheckTaxi()
         IFE.autoShown = false
     end
 end
+IFE.CheckTaxi = CheckTaxi
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
@@ -413,14 +675,16 @@ events:SetScript("OnEvent", function(self, event, arg1)
         InFlightEntertainmentDB = InFlightEntertainmentDB or {}
         ApplyDefaults(InFlightEntertainmentDB, DEFAULTS)
         IFE.db = InFlightEntertainmentDB
+        IFE.db.flights.routes = nil -- learned route times from pre-release test builds; no longer used
     elseif event == "PLAYER_LOGIN" then
+        IFE.loginTime = GetTime()
         BuildFrame()
         self:RegisterEvent("PLAYER_CONTROL_LOST")
         self:RegisterEvent("PLAYER_CONTROL_GAINED")
         self:RegisterEvent("PLAYER_ENTERING_WORLD")
         self:RegisterEvent("TAXIMAP_CLOSED")
         C_Timer.NewTicker(1, CheckTaxi) -- cheap safety net; events below make it instant
-    else
+    elseif event ~= "ADDON_LOADED" then -- other addons' ADDON_LOADED can arrive before PLAYER_LOGIN
         -- UnitOnTaxi can lag the event slightly, so check now and shortly after.
         CheckTaxi()
         C_Timer.After(0.5, CheckTaxi)

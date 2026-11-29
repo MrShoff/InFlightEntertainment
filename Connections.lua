@@ -5,7 +5,8 @@
 local _, IFE = ...
 
 local GROUP_COLORS = { "#f9df6d", "#a0c35a", "#b0c4ef", "#ba81c5" }
-local TILE_BG, TILE_SEL, INK = "#efefe6", "#5a594e", "#000000"
+-- Classic look: parchment tiles in a gold-tan edge; selected tiles turn dark leather.
+local TILE_BG, TILE_SEL, INK = "#e9dcbc", "#5a4632", "#2a1d10"
 local TW, TH, GAP = 150, 76, 8
 local GRID_W = TW * 4 + GAP * 3
 local WIN_MSG = { [0] = "Perfect!", "Great!", "Solid!", "Phew!" }
@@ -26,15 +27,12 @@ end
 ---------------------------------------------------------------------------
 -- Construction
 ---------------------------------------------------------------------------
-local PILL = { bg = "#ffffff", fg = INK, border = INK, size = 14, hover = "#000000", hoverAlpha = 0.05,
-    disabledBg = "#ffffff", disabledFg = "#a5a5a5", disabledBorder = "#a5a5a5" }
+local PILL = { size = 14 }
 
 function CN:Build()
     local f = self.frame
-    local bg = IFE.Rect(f, "BACKGROUND", "#ffffff")
-    bg:SetAllPoints()
 
-    self.title = IFE.Text(f, 16, INK, IFE.FONT)
+    self.title = IFE.Label(f, "GameFontNormalLarge", "heading")
     self.title:SetPoint("TOP", 0, -14)
     self.title:SetText("Create four groups of four!")
 
@@ -48,7 +46,10 @@ function CN:Build()
         local t = CreateFrame("Button", nil, grid)
         t:SetSize(TW, TH)
         t.bg = IFE.Rect(t, "BACKGROUND", TILE_BG)
-        t.bg:SetAllPoints()
+        t.bg:SetPoint("TOPLEFT", 3, -3); t.bg:SetPoint("BOTTOMRIGHT", -3, 3)
+        IFE.Edge(t, IFE.THEME.edge, 14)
+        local hl = IFE.Rect(t, "HIGHLIGHT", "#ffffff", 0.12)
+        hl:SetAllPoints(t.bg)
         t.text = IFE.Text(t, 18, INK, IFE.FONT)
         t.text:SetPoint("CENTER")
         t.text:SetWordWrap(false)
@@ -70,7 +71,8 @@ function CN:Build()
         local b = CreateFrame("Frame", nil, grid)
         b:SetSize(GRID_W, TH)
         b.bg = IFE.Rect(b, "BACKGROUND", GROUP_COLORS[i])
-        b.bg:SetAllPoints()
+        b.bg:SetPoint("TOPLEFT", 3, -3); b.bg:SetPoint("BOTTOMRIGHT", -3, 3)
+        IFE.Edge(b, IFE.THEME.edge, 14)
         b.name = IFE.Text(b, 17, INK, IFE.FONT)
         b.name:SetPoint("CENTER", 0, 11)
         b.words = IFE.Text(b, 15, INK, IFE.FONT_PLAIN)
@@ -87,7 +89,7 @@ function CN:Build()
     local mist = CreateFrame("Frame", nil, f)
     mist:SetSize(260, 20)
     mist:SetPoint("TOP", grid, "BOTTOM", 0, -18)
-    local ml = IFE.Text(mist, 14, INK, IFE.FONT_PLAIN)
+    local ml = IFE.Label(mist, "GameFontHighlight", "muted")
     ml:SetPoint("LEFT", 0, 0)
     ml:SetText("Mistakes Remaining:")
     self.mistakeLabel = ml
@@ -95,7 +97,7 @@ function CN:Build()
     for i = 1, 4 do
         local d = mist:CreateTexture(nil, "ARTWORK")
         d:SetTexture(IFE.MEDIA .. "circle")
-        d:SetVertexColor(IFE.Hex(TILE_SEL))
+        d:SetVertexColor(IFE.RGB(IFE.THEME.heading))
         d:SetSize(15, 15)
         d:SetPoint("LEFT", ml, "RIGHT", 10 + (i - 1) * 22, 0)
         self.dots[i] = d
@@ -121,16 +123,16 @@ function CN:Build()
     local nav = CreateFrame("Frame", nil, f)
     nav:SetSize(GRID_W, 30)
     nav:SetPoint("BOTTOM", 0, 6)
-    local NAV = { bg = "#ffffff", fg = "#5a594e", border = "#c7c7bf", size = 12 }
-    self.prevBtn = IFE.Button(nav, 34, 26, "<", NAV, function() self:Load(self.index - 1) end)
+    local NAV = { size = 12 }
+    self.prevBtn = IFE.Button(nav, 34, 22, "<", NAV, function() self:Load(self.index - 1) end)
     self.prevBtn:SetPoint("LEFT", 0, 0)
-    self.nextBtn = IFE.Button(nav, 34, 26, ">", NAV, function() self:Load(self.index + 1) end)
-    self.nextBtn:SetPoint("LEFT", self.prevBtn, "RIGHT", 6, 0)
-    self.navLabel = IFE.Text(nav, 13, "#5a594e", IFE.FONT)
-    self.navLabel:SetPoint("LEFT", self.nextBtn, "RIGHT", 12, 0)
-    self.todayBtn = IFE.Button(nav, 110, 26, "Today's Puzzle", NAV, function() self:Load(self:TodayIndex()) end)
+    self.nextBtn = IFE.Button(nav, 34, 22, ">", NAV, function() self:Load(self.index + 1) end)
+    self.nextBtn:SetPoint("LEFT", self.prevBtn, "RIGHT", 4, 0)
+    self.navLabel = IFE.Label(nav, "GameFontHighlightSmall", "muted")
+    self.navLabel:SetPoint("LEFT", self.nextBtn, "RIGHT", 10, 0)
+    self.todayBtn = IFE.Button(nav, 110, 22, "Today's Puzzle", NAV, function() self:Load(self:TodayIndex()) end)
     self.todayBtn:SetPoint("RIGHT", 0, 0)
-    self.randomBtn = IFE.Button(nav, 120, 26, "Random Unplayed", NAV, function() self:LoadRandomUnplayed() end)
+    self.randomBtn = IFE.Button(nav, 124, 22, "Random Unplayed", NAV, function() self:LoadRandomUnplayed() end)
     self.randomBtn:SetPoint("RIGHT", self.todayBtn, "LEFT", -8, 0)
 
     self.toast = IFE.Toast(f)
@@ -146,16 +148,12 @@ function CN:BuildResults()
     p:SetPoint("CENTER", 0, 10)
     p:SetFrameLevel(self.frame:GetFrameLevel() + 30)
     p:EnableMouse(true)
-    local bg = IFE.Rect(p, "BACKGROUND", "#ffffff")
-    bg:SetAllPoints()
-    IFE.Border(p, "#c7c7bf", 1)
-    local sh = IFE.Rect(p, "BACKGROUND", "#000000", 0.25, -1)
-    sh:SetPoint("TOPLEFT", -5, 5); sh:SetPoint("BOTTOMRIGHT", 5, -5)
-    local close = IFE.Button(p, 24, 24, "X", { bg = "#ffffff", fg = INK, size = 14 }, function() p:Hide() end)
-    close:SetPoint("TOPRIGHT", -8, -8)
-    p.title = IFE.Text(p, 24, INK, IFE.FONT)
+    IFE.Skin(p, "window")
+    local close = IFE.CloseButton(p, function() p:Hide() end)
+    close:SetPoint("TOPRIGHT", -4, -4)
+    p.title = IFE.Label(p, "GameFontNormalHuge", "heading")
     p.title:SetPoint("TOP", 0, -28)
-    p.sub = IFE.Text(p, 13, "#5a594e", IFE.FONT_PLAIN)
+    p.sub = IFE.Label(p, "GameFontHighlight", "muted")
     p.sub:SetPoint("TOP", p.title, "BOTTOM", 0, -8)
     p.squares = {}
     for r = 1, 7 do
@@ -167,8 +165,9 @@ function CN:BuildResults()
             p.squares[r][c] = t
         end
     end
-    p.stats = IFE.Text(p, 12, "#5a594e", IFE.FONT_PLAIN)
-    p.stats:SetPoint("BOTTOM", 0, 18)
+    p.stats = IFE.Label(p, "GameFontHighlightSmall", "muted")
+    p.stats:SetWidth(330)
+    p.stats:SetPoint("BOTTOM", 0, 14)
     p:Hide()
     self.results = p
 end
@@ -242,7 +241,7 @@ function CN:Render()
             FitText(t.text, w, TW - 12, { 18, 16, 14, 12 })
             local sel = self.selected[w]
             IFE.SetColor(t.bg, sel and TILE_SEL or TILE_BG)
-            t.text:SetTextColor(IFE.Hex(sel and "#ffffff" or INK))
+            if sel then t.text:SetTextColor(IFE.RGB(IFE.THEME.heading)) else t.text:SetTextColor(IFE.Hex(INK)) end
             t:Show()
         else
             t:Hide()
@@ -255,7 +254,6 @@ function CN:Render()
     self.selectedCount = n
     local busy = self.busy or st.done
     self.submitBtn:SetEnabled(n == 4 and not busy)
-    if n == 4 and not busy then self.submitBtn:SetStyleColors(INK, "#ffffff", INK) end
     self.deselectBtn:SetEnabled(n > 0 and not busy)
     self.shuffleBtn:SetEnabled(not busy)
     self.buttonRow:SetShown(not st.done)
@@ -419,7 +417,7 @@ function CN:ShowResults()
         end
     end
     local s = IFE.db.connections.stats
-    p.stats:SetText(string.format("Completed %d   -   Win %% %d   -   Perfect %d   -   Streak %d   -   Max %d",
+    p.stats:SetText(string.format("Completed %d  |  Win %% %d  |  Perfect %d  |  Streak %d  |  Max %d",
         s.played, s.played > 0 and math.floor(s.wins / s.played * 100 + 0.5) or 0, s.perfect, s.streak, s.maxStreak))
     p:Show()
 end

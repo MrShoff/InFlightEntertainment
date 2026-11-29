@@ -8,8 +8,9 @@ local E = IFE.ChessEngine
 
 local SQ = 60
 local BOARD = SQ * 8
-local LIGHT, DARK = "#eeeed2", "#769656"
-local LIGHT_HL, DARK_HL = "#f6f669", "#baca2b"
+-- Classic wooden board (light maple / walnut) with olive last-move highlights.
+local LIGHT, DARK = "#f0d9b5", "#b58863"
+local LIGHT_HL, DARK_HL = "#cdd26a", "#aaa23a"
 local HINT_HL = "#f0b928"
 local GREEN, RED = "#81b64c", "#ca3431"
 local floor, min, max, abs = math.floor, math.min, math.max, math.abs
@@ -42,10 +43,15 @@ end
 -- Board construction
 ---------------------------------------------------------------------------
 function Chess:BuildBoard()
-    local board = CreateFrame("Frame", nil, self.frame)
+    -- the board sits in a Classic dialog-edged frame
+    local frameEdge = CreateFrame("Frame", nil, self.frame)
+    IFE.Skin(frameEdge, "header", { edgeSize = 16, inset = 3, bgAlpha = 0 })
+    local board = CreateFrame("Frame", nil, frameEdge)
     board:SetSize(BOARD, BOARD)
-    board:SetPoint("LEFT", 0, 0)
+    board:SetPoint("LEFT", self.frame, "LEFT", 8, 0)
     board:EnableMouse(true)
+    frameEdge:SetPoint("TOPLEFT", board, "TOPLEFT", -7, 7)
+    frameEdge:SetPoint("BOTTOMRIGHT", board, "BOTTOMRIGHT", 7, -7)
     self.board = board
 
     self.cells = {}
@@ -111,10 +117,11 @@ function Chess:BuildPromotion()
     p:SetSize(SQ, SQ * 4 + 24)
     p:SetFrameLevel(self.board:GetFrameLevel() + 20)
     p:EnableMouse(true)
-    local bg = IFE.Rect(p, "BACKGROUND", "#ffffff")
+    local bg = IFE.Rect(p, "BACKGROUND", LIGHT)
     bg:SetAllPoints()
-    local shadow = IFE.Rect(p, "BACKGROUND", "#000000", 0.35, -1)
-    shadow:SetPoint("TOPLEFT", -3, 3); shadow:SetPoint("BOTTOMRIGHT", 3, -3)
+    local edge = CreateFrame("Frame", nil, p)
+    edge:SetPoint("TOPLEFT", -5, 5); edge:SetPoint("BOTTOMRIGHT", 5, -5)
+    IFE.Edge(edge, IFE.THEME.edge, 14)
     p.buttons = {}
     for i, kind in ipairs({ "q", "n", "r", "b" }) do
         local b = CreateFrame("Button", nil, p)
@@ -134,9 +141,9 @@ function Chess:BuildPromotion()
     local cancel = CreateFrame("Button", nil, p)
     cancel:SetSize(SQ, 24)
     cancel:SetPoint("BOTTOM")
-    local cbg = IFE.Rect(cancel, "ARTWORK", "#f1f1f1")
+    local cbg = IFE.Rect(cancel, "ARTWORK", DARK)
     cbg:SetAllPoints()
-    local ct = IFE.Text(cancel, 14, "#8b8987", IFE.FONT)
+    local ct = IFE.Text(cancel, 14, "#2a1d10", IFE.FONT)
     ct:SetPoint("CENTER")
     ct:SetText("x")
     cancel:SetScript("OnClick", function() p:Hide(); self:Render() end)
@@ -147,83 +154,78 @@ end
 ---------------------------------------------------------------------------
 -- Side panel
 ---------------------------------------------------------------------------
-local BTN = { bg = "#3c3a37", fg = "#ffffff", size = 13, disabledBg = "#2b2a28", disabledFg = "#6b6a68" }
-local BTN_GREEN = { bg = "#81b64c", fg = "#ffffff", size = 16, hover = "#ffffff", hoverAlpha = 0.12 }
+local BTN = { size = 13 }
+local BTN_BIG = { size = 16 }
+local GOLD = "#ffd100"
 
 function Chess:BuildPanel()
     local panel = CreateFrame("Frame", nil, self.frame)
-    panel:SetPoint("TOPLEFT", self.board, "TOPRIGHT", 16, 0)
-    panel:SetPoint("BOTTOMRIGHT", self.frame, "BOTTOMRIGHT", 0, (548 - BOARD) / 2)
-    local bg = IFE.Rect(panel, "BACKGROUND", "#262522")
-    bg:SetAllPoints()
+    panel:SetPoint("TOPLEFT", self.board, "TOPRIGHT", 14, 7)
+    panel:SetPoint("BOTTOMRIGHT", self.frame, "BOTTOMRIGHT", 0, (548 - BOARD) / 2 - 7)
+    IFE.Skin(panel, "sidebar")
     self.panel = panel
-    local W = 180 - 24
+    local W = 676 - 8 - BOARD - 14 - 28 -- panel width less 14px padding each side
 
     local turn = CreateFrame("Frame", nil, panel)
     turn:SetPoint("TOPLEFT", 12, -12); turn:SetPoint("TOPRIGHT", -12, -12)
     turn:SetHeight(46)
-    turn.bg = IFE.Rect(turn, "BACKGROUND", "#ffffff")
-    turn.bg:SetAllPoints()
+    turn.bg = IFE.Rect(turn, "BACKGROUND", "#f0e2c0")
+    turn.bg:SetPoint("TOPLEFT", 3, -3); turn.bg:SetPoint("BOTTOMRIGHT", -3, 3)
+    IFE.Edge(turn, IFE.THEME.edge, 14)
     turn.icon = turn:CreateTexture(nil, "ARTWORK")
     turn.icon:SetSize(34, 34)
     turn.icon:SetPoint("LEFT", 6, 0)
-    turn.text = IFE.Text(turn, 14, "#312e2b", IFE.FONT)
-    turn.text:SetPoint("LEFT", turn.icon, "RIGHT", 6, 0)
+    turn.text = IFE.Text(turn, 13, "#2a1d10", IFE.FONT)
+    turn.text:SetPoint("LEFT", turn.icon, "RIGHT", 4, 0)
     self.turnBox = turn
 
-    self.statusTitle = IFE.Text(panel, 20, "#ffffff", IFE.FONT)
-    self.statusTitle:SetPoint("TOPLEFT", turn, "BOTTOMLEFT", 0, -18)
+    self.statusTitle = IFE.Label(panel, "GameFontNormalLarge", "heading")
+    self.statusTitle:SetPoint("TOPLEFT", turn, "BOTTOMLEFT", 2, -16)
     self.statusTitle:SetWidth(W); self.statusTitle:SetJustifyH("LEFT")
-    self.statusBody = IFE.Text(panel, 12, "#bababa", IFE.FONT)
+    self.statusBody = IFE.Label(panel, "GameFontHighlightSmall", "muted")
     self.statusBody:SetPoint("TOPLEFT", self.statusTitle, "BOTTOMLEFT", 0, -6)
     self.statusBody:SetWidth(W); self.statusBody:SetJustifyH("LEFT")
 
     local function stat(label, anchor, yOff)
-        local l = IFE.Text(panel, 11, "#8b8987", IFE.FONT)
+        local l = IFE.Label(panel, "GameFontNormalSmall", "heading")
         l:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, yOff)
         l:SetText(label)
-        local v = IFE.Text(panel, 18, "#ffffff", IFE.FONT)
+        local v = IFE.Label(panel, "GameFontHighlightLarge")
         v:SetPoint("TOPLEFT", l, "BOTTOMLEFT", 0, -3)
         return l, v
     end
     local l1
     l1, self.ratingValue = stat("YOUR RATING", self.statusBody, -22)
-    self.ratingDelta = IFE.Text(panel, 14, GREEN, IFE.FONT)
+    self.ratingDelta = IFE.Label(panel, "GameFontHighlight", GREEN)
     self.ratingDelta:SetPoint("LEFT", self.ratingValue, "RIGHT", 8, 0)
     local l2
     l2, self.puzzleRating = stat("PUZZLE RATING", self.ratingValue, -12)
-    self.themes = IFE.Text(panel, 11, "#8b8987", IFE.FONT)
+    self.themes = IFE.Label(panel, "GameFontHighlightSmall", "muted")
     self.themes:SetPoint("TOPLEFT", self.puzzleRating, "BOTTOMLEFT", 0, -10)
     self.themes:SetWidth(W); self.themes:SetJustifyH("LEFT")
+    self.themes:SetMaxLines(2) -- a long theme list mustn't run down into the stats line and buttons
 
-    self.stats = IFE.Text(panel, 11, "#8b8987", IFE.FONT)
-    self.stats:SetPoint("BOTTOM", 0, 166)
+    self.stats = IFE.Label(panel, "GameFontHighlightSmall", "muted")
+    self.stats:SetPoint("BOTTOM", 0, 162)
     self.stats:SetWidth(W)
 
-    local function StyleSound(b)
-        local on = IFE.db.chess.sound ~= false
-        b:SetLabel(on and "Sound: On" or "Sound: Off")
-        if on then
-            b:SetStyleColors(GREEN, "#ffffff", GREEN)
-        else
-            b:SetStyleColors("#262522", "#8b8987", "#3c3a37")
-        end
-    end
-    local soundBtn = IFE.Button(panel, 74, 20, "", { bg = "#262522", fg = "#8b8987", size = 10, border = "#3c3a37" }, function(b)
+    -- Sound checkbox: in the strip under the side panel (level with the board frame's bottom
+    -- edge), clear of the panel's wrapping status/themes/stats text in every puzzle state
+    local soundBtn = IFE.Check(panel, "Sound", function() return IFE.db.chess.sound ~= false end, function()
         IFE.db.chess.sound = not (IFE.db.chess.sound ~= false)
-        StyleSound(b)
         if IFE.db.chess.sound then Sound("move-self") end
-    end)
-    soundBtn:SetPoint("BOTTOM", 0, 186)
-    StyleSound(soundBtn)
+    end, true)
+    soundBtn:SetPoint("TOPRIGHT", panel, "BOTTOMRIGHT", -2, 0)
+    IFE.Tooltip(soundBtn, "Sound", "Play move, capture and check sounds.")
+    self.soundBtn = soundBtn
 
-    self.nextBtn = IFE.Button(panel, W, 44, "Next", BTN_GREEN, function() self:Next() end)
-    self.nextBtn:SetPoint("BOTTOM", 0, 12)
-    self.solutionBtn = IFE.Button(panel, W, 30, "Solution", BTN, function() self:ShowSolution() end)
-    self.solutionBtn:SetPoint("BOTTOM", self.nextBtn, "TOP", 0, 8)
-    self.hintBtn = IFE.Button(panel, W, 30, "Hint", BTN, function() self:Hint() end)
+    self.nextBtn = IFE.Button(panel, W, 34, "Next", BTN_BIG, function() self:Next() end)
+    self.nextBtn:SetPoint("BOTTOM", 0, 14)
+    self.solutionBtn = IFE.Button(panel, W, 26, "Solution", BTN, function() self:ShowSolution() end)
+    self.solutionBtn:SetPoint("BOTTOM", self.nextBtn, "TOP", 0, 10)
+    self.hintBtn = IFE.Button(panel, W, 26, "Hint", BTN, function() self:Hint() end)
     self.hintBtn:SetPoint("BOTTOM", self.solutionBtn, "TOP", 0, 6)
-    self.retryBtn = IFE.Button(panel, W, 30, "Retry", BTN, function() self:Retry() end)
+    self.retryBtn = IFE.Button(panel, W, 26, "Retry", BTN, function() self:Retry() end)
     self.retryBtn:SetPoint("BOTTOM", self.hintBtn, "TOP", 0, 6)
     IFE.Tooltip(self.hintBtn, "Hint", "Highlights the piece to move. Using a hint counts as a failed attempt.")
     IFE.Tooltip(self.solutionBtn, "Solution", "Plays out the rest of the solution. Counts as a failed attempt.")
@@ -302,12 +304,12 @@ function Chess:UpdatePanel()
     local db = IFE.db.chess
     local player = self.player or "w"
     self.turnBox.icon:SetTexture(PieceTex(player == "w" and "K" or "k"))
-    IFE.SetColor(self.turnBox.bg, player == "w" and "#ffffff" or "#1f1e1c")
-    self.turnBox.text:SetTextColor(IFE.Hex(player == "w" and "#312e2b" or "#ffffff"))
+    IFE.SetColor(self.turnBox.bg, player == "w" and "#f0e2c0" or "#1f1810")
+    self.turnBox.text:SetTextColor(IFE.Hex(player == "w" and "#2a1d10" or "#ffffff"))
     self.turnBox.text:SetText(player == "w" and "White to Move" or "Black to Move")
 
     local s = self.state
-    local title, body, color = "", "", "#ffffff"
+    local title, body, color = "", "", GOLD
     if s == "intro" then
         title, body = "Get Ready", "Watch your opponent's move."
     elseif s == "player" then

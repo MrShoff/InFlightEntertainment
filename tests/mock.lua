@@ -31,7 +31,24 @@ MOUSEDOWN = false
 function IsMouseButtonDown() return MOUSEDOWN end
 TAXI = false
 function UnitOnTaxi() return TAXI end
+-- flight map: slot 1 is where we stand; slot 4 is reached via slot 3 (multi-hop);
+-- slot 5 is a node that isn't in the flight path data
+TAXI_NODES = { "Stormwind, Elwynn", "Sentinel Hill, Westfall", "Lakeshire, Redridge", "Darkshire, Duskwood", "Nowhere, Testland" }
+TAXI_NODE_IDS = { 2, 4, 5, 12, 999999 }
+TAXI_ROUTES = { [2] = { {1, 2} }, [3] = { {1, 3} }, [4] = { {1, 3}, {3, 4} }, [5] = { {1, 5} } }
+function GetTaxiMapID() return 1415 end
+C_TaxiMap = { GetAllTaxiNodes = function(map)
+  local t = {} for i, id in ipairs(TAXI_NODE_IDS) do t[i] = { slotIndex = i, nodeID = id, name = TAXI_NODES[i] } end return t end }
+SPEED = 0
+function GetUnitSpeed() return SPEED, 7, 7, 4.7 end
+function NumTaxiNodes() return #TAXI_NODES end
+function TaxiNodeName(i) return TAXI_NODES[i] end
+function TaxiNodeGetType(i) return i == 1 and "CURRENT" or "REACHABLE" end
+function GetNumRoutes(i) return TAXI_ROUTES[i] and #TAXI_ROUTES[i] or 0 end
+function TaxiGetNodeSlot(i, hop, src) local h = TAXI_ROUTES[i][hop]; return src and h[1] or h[2] end
+function TakeTaxiNode(i) end
 function hooksecurefunc(obj, name, fn)
+  if type(obj) == "string" then obj, name, fn = _G, obj, name end
   local orig = obj[name]
   obj[name] = function(...) local r = orig(...); fn(...); return r end
 end
@@ -71,7 +88,7 @@ function Obj:GetEffectiveScale() return 1 end
 function Obj:GetFrameLevel() return 1 end
 function Obj:GetName() return self.name end
 function Obj:CreateTexture() return new(self, "tex") end
-function Obj:CreateFontString() return new(self, "fs") end
+function Obj:CreateFontString(name, layer, template) local o = new(self, "fs"); o.template = template; return o end
 function Obj:CreateAnimationGroup() return new(self, "ag") end
 function Obj:CreateAnimation() return new(self, "anim") end
 function Obj:SetText(t) self.text = t end
@@ -90,3 +107,21 @@ UIParent = new(nil, "frame")
 GameTooltip = new(nil, "frame")
 SOUNDS = {}
 function PlaySoundFile(path, ch) local n = path:match("([%w%-]+)%.ogg$"); SOUNDS[n] = (SOUNDS[n] or 0) + 1; return true end
+-- Classic theme: backdrops, Blizzard art lookups, font objects
+ART_MISSING = false
+function GetFileIDFromPath(path) assert(type(path) == "string"); if ART_MISSING then return nil end return 1 end
+local function num(...) for i = 1, select("#", ...) do assert(type(select(i, ...)) == "number", "expected number arg " .. i) end end
+function Obj:SetBackdrop(b)
+  if b then
+    assert(type(b) == "table" and (b.bgFile or b.edgeFile), "bad backdrop")
+    if b.edgeFile then assert(type(b.edgeSize) == "number", "edgeSize") end
+    if b.insets then num(b.insets.left, b.insets.right, b.insets.top, b.insets.bottom) end
+  end
+  self.backdrop = b
+end
+function Obj:SetBackdropColor(r, g, b, a) num(r, g, b); self.bdColor = { r, g, b, a } end
+function Obj:SetBackdropBorderColor(r, g, b, a) num(r, g, b); self.bdBorder = { r, g, b, a } end
+function Obj:SetTextColor(r, g, b) num(r, g, b) end
+function Obj:SetVertexColor(r, g, b) num(r, g, b) end
+function Obj:SetTexture(t) self.texture = t end
+function Obj:SetFontObject(f) assert(f == nil or type(f) == "string" or type(f) == "table") end

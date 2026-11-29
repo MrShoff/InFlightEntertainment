@@ -10,8 +10,11 @@
 Data\ChessPuzzles.lua
 Data\WordleWords.lua
 Data\ConnectionsPuzzles.lua
+Data\FlightPaths.lua
 
 Core.lua
+Flight.lua
+Links.lua
 Chess\ChessEngine.lua
 Chess\ChessUI.lua
 Wordle.lua
