@@ -216,4 +216,55 @@ assert(X.statsPanel.result.text:find("^3 of "), X.statsPanel.result.text)
 -- the archive keys fit the panel
 local kp = X.archivePanel.keys[#P].points[1]
 assert(-kp[3] + 30 < 450 - 50, "archive keys fit")
+
+-------------------------------------------------- appending puzzles mid-day keeps today's daily
+IFE.DayNumber = function() return day + 1 end
+local dpid = IFE.db.crossword.daily.pid
+assert(IFE.db.crossword.daily.day == day + 1 and dpid == ((day + 1) % #P) + 1, "today's daily record")
+local nOrig = #P
+local added = 0
+repeat P[#P + 1] = P[(#P % nOrig) + 1]; added = added + 1 until ((day + 1) % #P) + 1 ~= dpid
+X:LoadDaily()
+assert(X.mode == "daily" and X.P.id == dpid and X.done, "daily keeps its puzzle after the bank grows")
+btnIn(F, "< Back to Menu"):Click()
+assert(card.status.text:find("^Today's crossword solved in"), "status after append: " .. card.status.text)
+card:Click()
+for _ = 1, added do P[#P] = nil end
+IFE.DayNumber = realDay
+print("crossword: daily pinned across bank append OK")
+
+-------------------------------------------------- a missing version global never wipes progress
+local cw = IFE.db.crossword
+local nSolved, nArch = 0, 0
+for _ in pairs(cw.solvedIds) do nSolved = nSolved + 1 end
+for _ in pairs(cw.archive) do nArch = nArch + 1 end
+assert(nSolved > 0 and nArch > 0, "have progress to protect")
+local ver = InFlightEntertainment_CrosswordsVersion
+InFlightEntertainment_CrosswordsVersion = nil
+X:ShowArchive(); X.archivePanel:Hide()
+local m1, m2 = 0, 0
+for _ in pairs(cw.solvedIds) do m1 = m1 + 1 end
+for _ in pairs(cw.archive) do m2 = m2 + 1 end
+assert(m1 == nSolved and m2 == nArch and cw.bank == ver, "nil version keeps archive + solved ids")
+InFlightEntertainment_CrosswordsVersion = "2"
+X:ShowArchive(); X.archivePanel:Hide()
+assert(next(cw.solvedIds) and cw.bank == ver, "non-number version keeps progress")
+InFlightEntertainment_CrosswordsVersion = ver
+print("crossword: version guard OK")
+
+-------------------------------------------------- combat: REGEN_DISABLED fires before lockdown
+local unsolved
+for i = 1, #P do if not cw.solvedIds[i] and not cw.archive[i] then unsolved = i; break end end
+X:LoadPuzzle(unsolved)
+X.frame.EnableKeyboard = function(self, e) self.kb = e end
+assert(not X.done and X.letters[X.sel] == nil, "fresh puzzle")
+local sel0, dir0 = X.sel, X.dir
+fire("PLAYER_REGEN_DISABLED")
+assert(X.frame.kb == false, "crossword: keyboard released as combat starts")
+key("A"); key("SPACE"); key("RIGHT")
+assert(X.letters[sel0] == nil and X.sel == sel0 and X.dir == dir0 and X.frame.prop == true, "crossword: no key actions in combat")
+fire("PLAYER_REGEN_ENABLED")
+assert(X.frame.kb == true, "crossword: capture restored after combat")
+key("A"); assert(X.letters[sel0] == "A", "crossword: typing works after combat")
+print("crossword: no key actions during combat OK")
 print("CROSSWORD PASSED")

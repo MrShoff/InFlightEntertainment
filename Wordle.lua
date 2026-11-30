@@ -174,7 +174,10 @@ function W:Build()
     local ev = CreateFrame("Frame", nil, f)
     ev:RegisterEvent("PLAYER_REGEN_DISABLED")
     ev:RegisterEvent("PLAYER_REGEN_ENABLED")
-    ev:SetScript("OnEvent", function() self:UpdateKeyboardCapture() end)
+    ev:SetScript("OnEvent", function(_, event)
+        IFE.NoteCombatEvent(event)
+        self:UpdateKeyboardCapture()
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -182,9 +185,9 @@ end
 -- Everything else (Escape, movement, chat) still reaches the game client.
 ---------------------------------------------------------------------------
 function W:UpdateKeyboardCapture()
-    local want = self.frame:IsVisible() and not InCombatLockdown()
+    local want = self.frame:IsVisible() and not IFE.InCombat()
     pcall(self.frame.EnableKeyboard, self.frame, want and true or false)
-    if want then pcall(self.frame.SetPropagateKeyboardInput, self.frame, true) end
+    if want and not InCombatLockdown() then pcall(self.frame.SetPropagateKeyboardInput, self.frame, true) end
 end
 
 function W:OnKey(key)
@@ -192,6 +195,7 @@ function W:OnKey(key)
     if not (IsControlKeyDown() or IsAltKeyDown()) and not self.statsPanel:IsShown() and self.status == "playing" then
         if key == "ENTER" or key == "BACKSPACE" or key:match("^%u$") then handled = true end
     end
+    if IFE.InCombat() then handled = false end -- REGEN_DISABLED fires before lockdown: no game actions in combat
     if not InCombatLockdown() then pcall(self.frame.SetPropagateKeyboardInput, self.frame, not handled) end
     if handled then self:Input(key == "BACKSPACE" and "BACK" or key) end
 end
@@ -367,7 +371,7 @@ function W:Save()
     if self.mode ~= "daily" then return end
     local g = {}
     for i, v in ipairs(self.guesses) do g[i] = v end
-    IFE.db.wordle.daily = { day = self.day, guesses = g }
+    IFE.db.wordle.daily = { day = self.day, guesses = g, answer = self.answer }
 end
 
 function W:Reset(answer)
@@ -381,13 +385,23 @@ function W:Reset(answer)
     self:ColorKeys("", {})
 end
 
-function W:LoadDaily()
+-- Today's answer. Once today's daily is saved, its stored answer wins, so appending words to the
+-- list mid-day can't change the word (and replay saved guesses against a different one). Records
+-- saved before answers were stored fall back to the formula, as before.
+local function DailyAnswer(day, saved)
+    if saved and saved.day == day and type(saved.answer) == "string" and #saved.answer == 5 then
+        return saved.answer
+    end
     local list = InFlightEntertainment_WordleAnswers
+    return list[(day % #list) + 1]
+end
+
+function W:LoadDaily()
     self.mode = "daily"
     self.day = IFE.DayNumber()
     self.puzzleNumber = self.day - 20000
-    self:Reset(list[(self.day % #list) + 1])
     local saved = IFE.db.wordle.daily
+    self:Reset(DailyAnswer(self.day, saved))
     if saved and saved.day == self.day then
         for i, g in ipairs(saved.guesses) do
             self.guesses[i] = g
@@ -528,8 +542,7 @@ IFE:RegisterGame({
     status = function()
         local d = IFE.db.wordle.daily
         if d and d.day == IFE.DayNumber() and #d.guesses > 0 then
-            local list = InFlightEntertainment_WordleAnswers
-            local answer = list[(d.day % #list) + 1]
+            local answer = DailyAnswer(d.day, d)
             if d.guesses[#d.guesses] == answer then return "Today's word solved in " .. #d.guesses .. "/6" end
             if #d.guesses >= 6 then return "Today's word: better luck tomorrow" end
             return "Today's word in progress (" .. #d.guesses .. "/6)"

@@ -260,6 +260,50 @@ back(); print("menu: " .. card().status.text)
 IFE.db.sudoku.games.daily_easy.cells = "junk"
 S = startGame(); S.diffBtns.easy:Click()
 assert(S.g.mode == "daily" and #S.g.cells == 81 and not S.g.done, "invalid save replaced")
+
+-------------------------------------------------- combat: REGEN_DISABLED fires before lockdown starts
+-- (mock InCombatLockdown() stays false), keys must still be ignored and the keyboard released
+g = S.g
+local e1
+for i = 1, 81 do if S.puz[i] == 0 and S.v[i] == 0 then e1 = i; break end end
+S.cells[e1]:Click(); assert(S.sel == e1)
+fire("PLAYER_REGEN_DISABLED")
+assert(S.frame.keyboard == false, "keyboard released as combat starts")
+local cellsBefore = g.cells
+key(tostring(S.sol[e1])); key("NUMPAD" .. S.sol[e1]); key("RIGHT")
+assert(S.v[e1] == 0 and g.cells == cellsBefore and S.sel == e1, "no digits or moves from keys in combat")
+fire("PLAYER_REGEN_ENABLED")
+assert(S.frame.keyboard == true and S.frame.propagate == true, "keyboard back after combat")
+key(tostring(S.sol[e1])); assert(S.v[e1] == S.sol[e1], "keys work again after combat")
+print("sudoku: no key actions during combat OK")
+
+-------------------------------------------------- replaced daily solved again: daily stat counted once
+assert(st.daily == 1 and st.lastDailyDay == day)
+local solvedBefore = st.solved
+for i = 1, 81 do
+    if S.v[i] ~= S.sol[i] then S.cells[i]:Click(); S.pad[S.sol[i]]:Click() end
+end
+assert(S.g.done and st.solved == solvedBefore + 1 and st.daily == 1, "today's daily counted once")
+S.summary.ok:Click()
+-- older saves with no stamp count the next daily as usual
+st.lastDailyDay = nil
+IFE.db.sudoku.games.daily_easy = nil
+S.diffBtns.easy:Click()
+for i = 1, 81 do
+    if S.v[i] ~= S.sol[i] then S.cells[i]:Click(); S.pad[S.sol[i]]:Click() end
+end
+assert(st.daily == 2 and st.lastDailyDay == day, "missing stamp = never counted")
+S.summary.ok:Click()
+print("sudoku: daily stat counted once per day OK")
+
+-------------------------------------------------- puzzles appended: today's daily record is kept
+local kept = IFE.db.sudoku.games.daily_easy
+assert(kept.done and kept.day == day)
+P.easy[#P.easy + 1] = P.easy[1]
+assert(((day + 0) % #P.easy + 1) ~= kept.idx, "appending moved today's index")
+S.diffBtns.medium:Click(); S.diffBtns.easy:Click()
+assert(IFE.db.sudoku.games.daily_easy == kept and S.g == kept and kept.done, "today's record kept after the bank grew")
+P.easy[#P.easy] = nil
 back()
 F:Hide()
 print("SUDOKU PASSED")

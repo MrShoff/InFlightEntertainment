@@ -185,7 +185,10 @@ function S:Build()
     local ev = CreateFrame("Frame", nil, f)
     ev:RegisterEvent("PLAYER_REGEN_DISABLED")
     ev:RegisterEvent("PLAYER_REGEN_ENABLED")
-    ev:SetScript("OnEvent", function() self:UpdateKeyboardCapture() end)
+    ev:SetScript("OnEvent", function(_, event)
+        IFE.NoteCombatEvent(event)
+        self:UpdateKeyboardCapture()
+    end)
 end
 
 function S:BuildSide()
@@ -297,7 +300,7 @@ end
 -- it's open; everything else (Escape, chat, movement) still reaches the client.
 ---------------------------------------------------------------------------
 function S:UpdateKeyboardCapture()
-    local want = self.frame:IsVisible() and not InCombatLockdown()
+    local want = self.frame:IsVisible() and not IFE.InCombat()
     pcall(self.frame.EnableKeyboard, self.frame, want and true or false)
     if want then pcall(self.frame.SetPropagateKeyboardInput, self.frame, true) end
 end
@@ -326,6 +329,7 @@ function S:OnKey(key)
             end
         end
     end
+    if IFE.InCombat() then action = nil end -- combat: keys belong to the player, not the game
     if not InCombatLockdown() then pcall(self.frame.SetPropagateKeyboardInput, self.frame, action == nil) end
     if action then action() end
 end
@@ -383,7 +387,9 @@ function S:LoadDaily(diff)
     if not idx then return end
     local key = "daily_" .. diff
     local rec = d.games[key]
-    if not Valid(rec, diff) or rec.day ~= day or rec.idx ~= idx then
+    -- Keep today's record even if the bank grew and today's index moved: it still
+    -- validates against its own saved idx, and replacing it would lose progress.
+    if not Valid(rec, diff) or rec.day ~= day then
         rec = NewRecord("daily", diff, idx, day)
         d.games[key] = rec
     end
@@ -542,7 +548,14 @@ function S:Complete()
     self.sel = nil
     local st = DB().stats[g.diff]
     st.solved = (st.solved or 0) + 1
-    if g.mode == "daily" then st.daily = (st.daily or 0) + 1 end
+    if g.mode == "daily" then
+        -- one daily per difficulty per day, even if today's record was replaced and solved again
+        local day = tonumber(g.day) or IFE.DayNumber()
+        if tonumber(st.lastDailyDay) ~= day then
+            st.daily = (tonumber(st.daily) or 0) + 1
+            st.lastDailyDay = day
+        end
+    end
     local best = false
     if g.hints == 0 and (not st.best or g.time < st.best) then st.best = g.time; best = true end
     g.newBest = best

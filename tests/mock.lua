@@ -88,6 +88,7 @@ function Obj:GetEffectiveScale() return 1 end
 function Obj:GetFrameLevel() return 1 end
 function Obj:GetName() return self.name end
 function Obj:CreateTexture() return new(self, "tex") end
+function Obj:CreateLine() return new(self, "line") end
 function Obj:CreateFontString(name, layer, template) local o = new(self, "fs"); o.template = template; return o end
 function Obj:CreateAnimationGroup() return new(self, "ag") end
 function Obj:CreateAnimation() return new(self, "anim") end

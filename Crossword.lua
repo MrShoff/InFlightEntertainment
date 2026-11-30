@@ -21,8 +21,9 @@ local HELP = "Space or click again: switch direction.  Tab or Enter: next clue."
 -- dropped once; lifetime stats (solved count, streaks, best time) are kept.
 local function DB()
     local db = IFE.db.crossword
-    local bank = InFlightEntertainment_CrosswordsVersion or 1
-    if db.bank ~= bank then
+    -- Only a real version number can reset: a missing/garbled global must never wipe progress.
+    local bank = InFlightEntertainment_CrosswordsVersion
+    if type(bank) == "number" and db.bank ~= bank then
         db.bank = bank
         db.archive, db.solvedIds, db.daily, db.last = {}, {}, nil, nil
     end
@@ -127,6 +128,13 @@ local function Valid(rec, id)
         if (rec.l:sub(i, i) == "#") ~= (c.sol == nil) then return false end
     end
     return true
+end
+
+-- Today's puzzle id. A daily record from today keeps the puzzle it was started on (if it still
+-- validates), so appending puzzles to the bank mid-day can't switch today's crossword.
+local function TodayId(day, d)
+    if type(d) == "table" and d.day == day and type(d.pid) == "number" and Valid(d, d.pid) then return d.pid end
+    return DailyId(day)
 end
 
 local X = {}
@@ -251,7 +259,10 @@ function X:Build()
     local ev = CreateFrame("Frame", nil, f)
     ev:RegisterEvent("PLAYER_REGEN_DISABLED")
     ev:RegisterEvent("PLAYER_REGEN_ENABLED")
-    ev:SetScript("OnEvent", function() self:UpdateKeyboardCapture() end)
+    ev:SetScript("OnEvent", function(_, event)
+        IFE.NoteCombatEvent(event)
+        self:UpdateKeyboardCapture()
+    end)
 end
 
 function X:MakePopup(key, anchor, items)
@@ -408,9 +419,9 @@ local NAV = { SPACE = true, TAB = true, ENTER = true, BACKSPACE = true, DELETE =
     LEFT = true, RIGHT = true, UP = true, DOWN = true }
 
 function X:UpdateKeyboardCapture()
-    local want = self.frame:IsVisible() and not InCombatLockdown()
+    local want = self.frame:IsVisible() and not IFE.InCombat()
     pcall(self.frame.EnableKeyboard, self.frame, want and true or false)
-    if want then pcall(self.frame.SetPropagateKeyboardInput, self.frame, true) end
+    if want and not InCombatLockdown() then pcall(self.frame.SetPropagateKeyboardInput, self.frame, true) end
 end
 
 function X:OverlayShown()
@@ -422,6 +433,7 @@ function X:OnKey(key)
     if self.P and not self.done and not (IsControlKeyDown() or IsAltKeyDown()) and not self:OverlayShown() then
         if NAV[key] or key:match("^%u$") then handled = true end
     end
+    if IFE.InCombat() then handled = false end -- REGEN_DISABLED fires before lockdown: no game actions in combat
     if not InCombatLockdown() then pcall(self.frame.SetPropagateKeyboardInput, self.frame, not handled) end
     if handled then self:Input(key) end
 end
@@ -807,7 +819,8 @@ end
 
 function X:LoadDaily()
     self.day = IFE.DayNumber()
-    local id, d = DailyId(self.day), DB().daily
+    local d = DB().daily
+    local id = TodayId(self.day, d)
     self:Begin(id, "daily", (d and d.day == self.day and d.pid == id and Valid(d, id)) and d or nil)
     self:Save()
 end
@@ -819,7 +832,7 @@ end
 
 function X:LoadRandom()
     local db, pool = DB(), {}
-    local today = DailyId(IFE.DayNumber())
+    local today = TodayId(IFE.DayNumber(), db.daily)
     for i = 1, Count() do
         if not db.solvedIds[i] and i ~= today and not (self.P and self.P.id == i) then pool[#pool + 1] = i end
     end
@@ -996,7 +1009,7 @@ IFE:RegisterGame({
     status = function()
         local db = DB()
         local d, today = db.daily, IFE.DayNumber()
-        if d and d.day == today and d.pid == DailyId(today) and Valid(d, d.pid) then
+        if d and d.day == today and d.pid == TodayId(today, d) and Valid(d, d.pid) then
             if d.done then return "Today's crossword solved in " .. FmtTime(d.t) end
             local filled = select(2, (d.l or ""):gsub("%u", ""))
             if filled > 0 then -- (l holds letters and '#'; count letters only)

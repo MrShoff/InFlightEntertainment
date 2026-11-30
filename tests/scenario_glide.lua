@@ -20,11 +20,31 @@ fire("ADDON_LOADED", "InFlightEntertainment"); fire("PLAYER_LOGIN")
 local F = IFE.frame
 SlashCmdList.INFLIGHTENTERTAINMENT("")
 assert(F:IsShown(), "window open")
-local card = find(F, function(o) return o.def and o.def.key == "glide" end)
-assert(card.status.text == "Ready for take-off", "fresh card status: " .. tostring(card.status.text))
+-- Rare game: never listed until found; turns up as the random pick at half the odds of
+-- any other game, and playing it from that card unlocks it.
+assert(not find(F, function(o) return o.def and o.def.key == "glide" and o:IsShown() end) or IFE:MenuGames()[6].def.key == "glide",
+    "no Gryphon Glide card unless it's the random pick")
+local function reopen() F:Hide(); F:Show() end
+local counts, trials = {}, 6000
+for _ = 1, trials do
+    reopen()
+    local k = IFE:MenuGames()[6].def.key
+    counts[k] = (counts[k] or 0) + 1
+end
+local others, n = 0, 0
+for k, c in pairs(counts) do if k ~= "glide" then others = others + c; n = n + 1 end end
+local ratio = (counts.glide or 0) / (others / n)
+assert(ratio > 0.3 and ratio < 0.75, "Gryphon Glide shows at about half the odds of other games: " .. ratio)
+print(string.format("glide: random-pick odds vs an average game = %.2f (%d of %d)", ratio, counts.glide or 0, trials))
+assert(not IFE.db.glide.found, "seeing it doesn't unlock it")
+repeat reopen() until IFE:MenuGames()[6].def.key == "glide"
+local card = IFE.menu.byKey.glide
+assert(card:IsShown() and card.pick:IsShown() and card.pick.text:find("Rare find"), "the card is marked as a rare find")
 card:Click()
 local G = IFE.instances.glide
-assert(G and G.play, "glide instance built")
+assert(G and G.play and G.frame:IsShown(), "playing the rare card opens Gryphon Glide")
+assert(IFE.db.glide.found, "playing it unlocks it")
+print("glide: rare random pick + unlock OK")
 
 local STEP = 1 / 60
 local function tick(dt, n) local upd = G.play:GetScript("OnUpdate"); for _ = 1, n or 1 do upd(G.play, dt) end end
@@ -139,6 +159,16 @@ assert(G.state == "paused" and G.frame.keyboard == false, "combat pauses and rel
 G.frame:Fire("OnKeyDown", "SPACE"); assert(G.state == "paused", "no key capture in combat")
 COMBAT = false; fire("PLAYER_REGEN_ENABLED"); assert(G.frame.keyboard == true, "keyboard back after combat")
 G.frame:Fire("OnKeyDown", "W"); assert(G.state == "playing", "W resumes")
+-- REGEN_DISABLED fires before lockdown starts: InCombatLockdown() is still false in its handler
+fire("PLAYER_REGEN_DISABLED")
+assert(G.state == "paused" and G.frame.keyboard == false, "combat start pauses and releases the keyboard")
+G.frame:Fire("OnKeyDown", "SPACE"); G.frame:Fire("OnKeyDown", "W")
+assert(G.state == "paused" and G.frame.propagate == true, "no flaps from keys in combat")
+fire("PLAYER_REGEN_ENABLED"); assert(G.frame.keyboard == true, "keyboard back after combat")
+G.frame:Fire("OnKeyDown", "SPACE"); assert(G.state == "playing", "Space resumes after combat")
+local usedT = G.used
+assert(type(usedT) == "table", "render scratch table exists")
+tick(STEP, 3); assert(G.used == usedT, "render reuses one scratch table")
 -- landing: the flight ends and Core auto-hides the window
 IFE.db.autoShow = true; TAXI = true; F:Hide(); fire("PLAYER_CONTROL_LOST"); RunTimers(2)
 assert(F:IsShown(), "auto-shown on taxi")
@@ -191,8 +221,8 @@ G.over.again:Click(); assert(G.state == "ready", "Fly again button")
 -------------------------------------------------- menu status + saved data
 local btnBack = find(F, function(o) return o.text and type(o.text) == "table" and o.text.text == "< Back to Menu" end)
 btnBack:Click()
-assert(card.status.text == "Best flight: 40 towers", "menu card shows best: " .. tostring(card.status.text))
+assert(not G.frame:IsShown(), "back to the menu")
 assert(InFlightEntertainmentDB.glide.best == 40 and InFlightEntertainmentDB.glide.played == played0 + 3, "saved variables")
-print("glide: best " .. IFE.db.glide.best .. ", flights " .. IFE.db.glide.played .. ", card: " .. card.status.text)
+print("glide: best " .. IFE.db.glide.best .. ", flights " .. IFE.db.glide.played)
 F:Hide()
 print("GLIDE PASSED")

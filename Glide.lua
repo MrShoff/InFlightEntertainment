@@ -184,6 +184,7 @@ function G:Build()
     ev:RegisterEvent("PLAYER_REGEN_DISABLED")
     ev:RegisterEvent("PLAYER_REGEN_ENABLED")
     ev:SetScript("OnEvent", function(_, event)
+        IFE.NoteCombatEvent(event)
         if event == "PLAYER_REGEN_DISABLED" then self:Pause() end
         if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then self:UpdateKeyboardCapture() end
     end)
@@ -481,7 +482,9 @@ function G:Render(alpha)
             t:SetPoint("BOTTOMLEFT", play, "BOTTOMLEFT", (i - 1) * L.tileW - off, L.y)
         end
     end
-    local used = {}
+    local used = self.used -- reused every frame (no per-frame garbage)
+    if not used then used = {}; self.used = used end
+    wipe(used)
     for _, p in ipairs(self.pairs) do
         local v = self.pool[(p.id - 1) % #self.pool + 1]
         used[v] = true
@@ -512,13 +515,13 @@ end
 -- Every other key still reaches the game client.
 ---------------------------------------------------------------------------
 function G:UpdateKeyboardCapture()
-    local want = self.frame:IsVisible() and not InCombatLockdown()
+    local want = self.frame:IsVisible() and not IFE.InCombat()
     pcall(self.frame.EnableKeyboard, self.frame, want and true or false)
     if want then pcall(self.frame.SetPropagateKeyboardInput, self.frame, true) end
 end
 
 function G:OnKey(key)
-    local handled = FLAP_KEYS[key] and not (IsControlKeyDown() or IsAltKeyDown()) and not InCombatLockdown()
+    local handled = FLAP_KEYS[key] and not (IsControlKeyDown() or IsAltKeyDown()) and not IFE.InCombat()
     if not InCombatLockdown() then pcall(self.frame.SetPropagateKeyboardInput, self.frame, not handled) end
     if handled then self:Input() end
 end
@@ -539,6 +542,8 @@ end
 IFE:RegisterGame({
     key = "glide",
     title = "Gryphon Glide",
+    hidden = true, -- not listed in More Games until found...
+    rare = true,   -- ...which happens by playing it when it turns up (at half odds) as the random pick
     accent = "#e07b39",
     description = "Tap to beat your gryphon's wings and weave between the towers. How far can you fly?",
     create = function(f)

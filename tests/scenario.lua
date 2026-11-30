@@ -96,6 +96,19 @@ back()
 local W = startGame("wordle")
 local function typeWord(w) for c in w:gmatch(".") do W.frame:Fire("OnKeyDown", c) end W.frame:Fire("OnKeyDown", "ENTER") RunTimers(3) end
 typeWord("XQZZY"); assert(W.toast.text.text == "Not in word list"); print("wordle: invalid word rejected")
+for i = 1, 5 do W.frame:Fire("OnKeyDown", "BACKSPACE") end
+-- combat: REGEN_DISABLED fires while InCombatLockdown() is still false; keys must stop acting at once
+W.frame.EnableKeyboard = function(self, e) self.kb = e end
+W.frame.SetPropagateKeyboardInput = function(self, v) self.prop = v end
+fire("PLAYER_REGEN_DISABLED")
+assert(W.frame.kb == false, "wordle: keyboard released as combat starts")
+W.frame:Fire("OnKeyDown", "A"); W.frame:Fire("OnKeyDown", "ENTER")
+assert(W.current == "" and #W.guesses == 0 and W.frame.prop == true, "wordle: no typing in combat, keys pass through")
+fire("PLAYER_REGEN_ENABLED")
+assert(W.frame.kb == true and not IFE.InCombat(), "wordle: capture restored after combat")
+W.frame:Fire("OnKeyDown", "A"); assert(W.current == "A", "wordle: typing works after combat")
+W.frame:Fire("OnKeyDown", "BACKSPACE")
+print("wordle: no key actions during combat OK")
 W.frame:Fire("OnKeyDown", "BACKSPACE"); for i = 1, 5 do W.frame:Fire("OnKeyDown", "BACKSPACE") end
 assert(W.current == "")
 local probe = W.answer == "CRANE" and "SLATE" or "CRANE"
@@ -111,7 +124,25 @@ local nextWord = "FUZZY" ; typeWord(nextWord); print("hard mode guess result:", 
 W.answer = "ABBEY"
 back()
 -- reopen keeps daily state
-local W2 = startGame("wordle"); assert(#W2.guesses >= 1); back()
+local W2 = startGame("wordle"); assert(#W2.guesses >= 1)
+-- appending answers mid-day must not change today's word (or turn a win into a loss)
+local AL = InFlightEntertainment_WordleAnswers
+local saved = IFE.db.wordle.daily
+local todayWord, todayGuesses = saved.answer, #saved.guesses
+assert(todayWord and saved.guesses[todayGuesses] == todayWord, "wordle: daily answer saved with the record")
+local appended = 0
+repeat AL[#AL + 1] = "CRANE"; appended = appended + 1 until AL[(saved.day % #AL) + 1] ~= todayWord
+W2:LoadDaily()
+assert(W2.answer == todayWord and W2.status == "won" and #W2.guesses == todayGuesses, "wordle: saved word kept after list append")
+local wstatus; for _, def in ipairs(IFE.games) do if def.key == "wordle" then wstatus = def.status end end
+assert(wstatus():match("^Today's word solved"), "wordle: status still solved: " .. wstatus())
+for _ = 1, appended do AL[#AL] = nil end
+-- records saved before the answer was stored fall back to the formula, then pin it
+IFE.db.wordle.daily.answer = nil
+W2:LoadDaily()
+assert(W2.answer == todayWord and W2.status == "won" and IFE.db.wordle.daily.answer == todayWord, "wordle: legacy record")
+print("wordle: daily word pinned across list changes OK")
+back()
 
 -------------------------------------------------- connections
 local CN = startGame("connections")
@@ -132,6 +163,64 @@ assert(st.done and not st.won and #st.solved == 4 and CN.results:IsShown()); pri
 CN:LoadRandomUnplayed(); local P2 = CN.puzzle
 for g = 4, 1, -1 do selectWords(P2[g].words); btn("Submit"):Click(); RunTimers(2) end
 RunTimers(4); assert(CN:State().won and CN.results:IsShown()); print("connections: win ->", CN.results.title.text)
+-- progress records carry their puzzle's key; bank edits can't attach old progress to a new puzzle
+local function pkey(p) local t = {} for _, g in ipairs(p) do for _, w in ipairs(g.words) do t[#t + 1] = w end end table.sort(t) return table.concat(t, "|") end
+local CP = InFlightEntertainment_ConnectionsPuzzles
+local prog = IFE.db.connections.progress
+local menuStatus; for _, def in ipairs(IFE.games) do if def.key == "connections" then menuStatus = def.status end end
+local function completed() return tonumber(menuStatus():match("(%d+) of %d+ completed")) end
+assert(CN:State().key == pkey(CN.puzzle), "new records store the puzzle key")
+local free = {}
+for i = 1, #CP do if not prog[i] and i ~= CN:TodayIndex() then free[#free + 1] = i end end
+local foreign = {}
+for i = 1, 16 do foreign[i] = "ZZ" .. i end
+-- (a) keyed record for some other puzzle: replaced, and Submit can't throw
+local done0 = completed()
+prog[free[1]] = { key = "BOGUS", order = foreign, solved = {}, mistakes = 3, guesses = {}, done = true, won = true, counted = true }
+assert(completed() == done0, "mismatched records don't count as completed")
+CN:Load(free[1])
+local st1 = CN:State()
+assert(st1.key == pkey(CN.puzzle) and not st1.done and st1.mistakes == 0, "mismatched record replaced")
+selectWords(CN.puzzle[1].words); CN.selected[foreign[1]] = true; CN.selectedCount = 4
+CN.selected[CN.puzzle[1].words[4]] = nil
+assert(pcall(CN.Submit, CN), "submit with a word not in the puzzle doesn't throw"); RunTimers(2)
+-- (b) legacy keyless record holding this puzzle's words: adopted with its progress
+local words = {}
+for _, g in ipairs(CP[free[2]]) do for _, w in ipairs(g.words) do words[#words + 1] = w end end
+local legacy = { order = words, solved = { 2 }, mistakes = 2, guesses = { { key = "x", groups = { 2, 2, 2, 2 } } }, done = false }
+prog[free[2]] = legacy
+CN:Load(free[2])
+assert(CN:State() == legacy and legacy.key == pkey(CN.puzzle) and legacy.mistakes == 2 and #legacy.solved == 1, "legacy record adopted")
+-- (c) legacy keyless record with other words: replaced; it moves to its own puzzle when that slot is free
+local other = {}
+for _, g in ipairs(CP[free[4]]) do for _, w in ipairs(g.words) do other[#other + 1] = w end end
+local moved = { order = other, solved = { 1, 2, 3, 4 }, mistakes = 1, guesses = {}, done = true, won = true, counted = true }
+prog[free[3]] = moved
+CN:Load(free[3])
+assert(CN:State() ~= moved and prog[free[4]] == moved and moved.key == pkey(CP[free[4]]), "misplaced record moved to its puzzle")
+assert(completed() == done0 + 1, "moved record counts for its own puzzle")
+-- LoadRandomUnplayed skips only puzzles whose own record is done
+prog[free[5]] = { key = "BOGUS", order = foreign, solved = {}, mistakes = 0, guesses = {}, done = true }
+local seen5 = false
+for _ = 1, 3000 do CN:LoadRandomUnplayed(); if CN.index == free[5] then seen5 = true break end end
+assert(seen5, "a puzzle with only a mismatched done record is still offered")
+-- results due while the game is hidden wait for the next OnShow
+CN:Load(free[6])
+for g = 1, 4 do selectWords(CN.puzzle[g].words); btn("Submit"):Click(); RunTimers(1) end
+back(); RunTimers(5)
+assert(CN:State().won and not CN.results:IsShown() and CN.pendingResults == free[6], "no results panel while hidden")
+CN = startGame("connections")
+assert(CN.results:IsShown(), "results shown on return")
+-- today's puzzle stays put when puzzles are appended mid-day
+CN:Load(CN:TodayIndex())
+local ti, n0 = CN.index, #CP
+local d = IFE.db.connections.daily
+assert(d and d.day == IFE.DayNumber() and d.index == ti and d.key == pkey(CP[ti]), "daily remembered")
+repeat CP[#CP + 1] = CP[1] until (IFE.DayNumber() % #CP) + 1 ~= ti
+assert(CN:TodayIndex() == ti, "today's puzzle kept after an append")
+CN:Load(1); CN:Load(CN:TodayIndex()); assert(CN.index == ti)
+while #CP > n0 do CP[#CP] = nil end
+print("connections: keyed progress, legacy adoption, deferred results, pinned daily OK")
 back()
 for _, c in ipairs(find(F, function(o) return o.def end).parent.children) do if c.status then print("menu:", c.status.text) end end
 local s = {} for k, v in pairs(SOUNDS) do s[#s+1] = k .. "=" .. v end table.sort(s) print("sound counts:", table.concat(s, " "))

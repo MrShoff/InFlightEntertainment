@@ -175,8 +175,58 @@ end
 ---------------------------------------------------------------------------
 -- State helpers
 ---------------------------------------------------------------------------
+-- Progress is saved per puzzle index, so each record also carries its puzzle's key (the 16
+-- words sorted and joined). A record only counts for the puzzle at its index when the keys
+-- match; that keeps edits to the puzzle bank from attaching old progress to a new puzzle.
+local function WordsKey(words)
+    local t = {}
+    for i, w in ipairs(words) do t[i] = w end
+    table.sort(t)
+    return table.concat(t, "|")
+end
+
+local function PuzzleKey(puzzle)
+    if type(puzzle) ~= "table" then return nil end
+    local words = {}
+    for _, g in ipairs(puzzle) do
+        for _, w in ipairs(g.words or {}) do words[#words + 1] = w end
+    end
+    return WordsKey(words)
+end
+
+-- A record's key; records saved before keys existed derive it from their tile order (all 16 words).
+local function RecordKey(st)
+    if type(st) ~= "table" then return nil end
+    if type(st.key) == "string" then return st.key end
+    if type(st.order) == "table" and #st.order == 16 then return WordsKey(st.order) end
+end
+
+local function Matches(st, i)
+    local key = RecordKey(st)
+    return key ~= nil and key == PuzzleKey(Puzzles()[i])
+end
+
+local function IndexOfKey(key)
+    for i, p in ipairs(Puzzles()) do if PuzzleKey(p) == key then return i end end
+end
+
+-- Today's puzzle. Once today's puzzle is opened it's remembered (day + key + index), so adding
+-- puzzles to the bank mid-day can't switch it to another one.
+local function TodayIndex()
+    local n = #Puzzles()
+    if n == 0 then return nil end
+    local day = IFE.DayNumber()
+    local d = IFE.db.connections.daily
+    if type(d) == "table" and d.day == day and type(d.key) == "string" then
+        if type(d.index) == "number" and PuzzleKey(Puzzles()[d.index]) == d.key then return d.index end
+        local i = IndexOfKey(d.key)
+        if i then return i end
+    end
+    return (day % n) + 1
+end
+
 function CN:TodayIndex()
-    return (IFE.DayNumber() % #Puzzles()) + 1
+    return TodayIndex()
 end
 
 function CN:GroupOf(word)
@@ -187,24 +237,35 @@ end
 
 function CN:State()
     local prog = IFE.db.connections.progress
+    local key = PuzzleKey(self.puzzle)
     local st = prog[self.index]
+    if st ~= nil then
+        local rk = RecordKey(st)
+        if rk == key then
+            st.key = key -- (adopts the key on records saved before keys existed)
+        else
+            -- saved for a different puzzle: move it to that puzzle if it's still in the bank
+            -- and has no record of its own, then start this one fresh
+            local j = rk and IndexOfKey(rk)
+            if j and j ~= self.index and prog[j] == nil then
+                st.key = rk
+                prog[j] = st
+            end
+            st = nil
+        end
+    end
     if not st then
         local words = {}
         for _, g in ipairs(self.puzzle) do
             for _, w in ipairs(g.words) do words[#words + 1] = w end
         end
-        st = { order = IFE.Shuffle(words), solved = {}, mistakes = 0, guesses = {}, done = false }
+        st = { key = key, order = IFE.Shuffle(words), solved = {}, mistakes = 0, guesses = {}, done = false }
         prog[self.index] = st
     end
     return st
 end
 
-local function GuessKey(words)
-    local t = {}
-    for i, w in ipairs(words) do t[i] = w end
-    table.sort(t)
-    return table.concat(t, "|")
-end
+local GuessKey = WordsKey
 
 ---------------------------------------------------------------------------
 -- Rendering
@@ -317,8 +378,8 @@ function CN:Submit()
     local counts, groups = {}, {}
     for i, w in ipairs(words) do
         local gi = self:GroupOf(w)
-        groups[i] = gi
-        counts[gi] = (counts[gi] or 0) + 1
+        groups[i] = gi or 0
+        if gi then counts[gi] = (counts[gi] or 0) + 1 end
     end
     local best, bestGroup = 0, nil
     for gi, n in pairs(counts) do if n > best then best, bestGroup = n, gi end end
@@ -373,7 +434,7 @@ function CN:Finish(won)
     end
     if won then
         self.toast:Show_(WIN_MSG[st.mistakes] or "Phew!", 2, true)
-        C_Timer.After(1.6, function() if self.index == idx then self:ShowResults() end end)
+        C_Timer.After(1.6, function() if self.index == idx then self:ShowResultsWhenVisible() end end)
         self:Render()
         return
     end
@@ -392,11 +453,21 @@ function CN:Finish(won)
             self:Render()
             self.bars[#st.solved].fade:Play()
             if i == #missing then
-                C_Timer.After(1.2, function() if self.index == idx then self:ShowResults() end end)
+                C_Timer.After(1.2, function() if self.index == idx then self:ShowResultsWhenVisible() end end)
             end
         end)
     end
     self:Render()
+end
+
+-- Deferred results never pop a panel while the game is hidden; they show on the next OnShow.
+function CN:ShowResultsWhenVisible()
+    if self.frame:IsVisible() then
+        self.pendingResults = nil
+        self:ShowResults()
+    else
+        self.pendingResults = self.index
+    end
 end
 
 function CN:ShowResults()
@@ -409,7 +480,7 @@ function CN:ShowResults()
         for c = 1, 4 do
             local sq = p.squares[r][c]
             if g then
-                IFE.SetColor(sq, GROUP_COLORS[g.groups[c]])
+                IFE.SetColor(sq, GROUP_COLORS[g.groups[c]] or TILE_BG)
                 sq:Show()
             else
                 sq:Hide()
@@ -428,6 +499,10 @@ function CN:Load(index)
     if index < 1 then index = n elseif index > n then index = 1 end
     self.index = index
     self.puzzle = Puzzles()[index]
+    self.pendingResults = nil
+    if index == TodayIndex() then
+        IFE.db.connections.daily = { day = IFE.DayNumber(), key = PuzzleKey(self.puzzle), index = index }
+    end
     self.selected = {}
     self.busy = false
     self.toast:Hide()
@@ -438,7 +513,7 @@ end
 function CN:LoadRandomUnplayed()
     local prog, cands = IFE.db.connections.progress, {}
     for i = 1, #Puzzles() do
-        if not (prog[i] and prog[i].done) and i ~= self.index then cands[#cands + 1] = i end
+        if not (Matches(prog[i], i) and prog[i].done) and i ~= self.index then cands[#cands + 1] = i end
     end
     if #cands == 0 then self.toast:Show_("You've played every puzzle!", 2, true) return end
     self:Load(cands[math.random(#cands)])
@@ -446,6 +521,10 @@ end
 
 function CN:OnShow()
     if not self.index then self:Load(self:TodayIndex()) end
+    if self.pendingResults and self.pendingResults == self.index and self:State().done and not self.busy then
+        self.pendingResults = nil
+        self:ShowResults()
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -463,9 +542,10 @@ IFE:RegisterGame({
         local n = #Puzzles()
         if n == 0 then return "" end
         local prog = IFE.db.connections.progress
-        local today = prog[(IFE.DayNumber() % n) + 1]
+        local ti = TodayIndex()
+        local today = Matches(prog[ti], ti) and prog[ti] or nil
         local done = 0
-        for _, st in pairs(prog) do if st.done then done = done + 1 end end
+        for i = 1, n do if Matches(prog[i], i) and prog[i].done then done = done + 1 end end
         local t = (today and today.done) and (today.won and "Today's puzzle solved" or "Today's puzzle finished") or "Today's puzzle is waiting"
         return string.format("%s   -   %d of %d completed", t, done, n)
     end,
