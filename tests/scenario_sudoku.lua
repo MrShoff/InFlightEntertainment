@@ -11,8 +11,9 @@ function Obj:SetColorTexture(r, g, b, a) setTex(self, r, g, b, a); self.color = 
 function Obj:SetTextColor(r, g, b) setTxt(self, r, g, b); self.color = hex(r, g, b) end
 function Obj:SetPropagateKeyboardInput(v) self.propagate = v end
 function Obj:EnableKeyboard(v) self.keyboard = v end
-local CTRL = false
+local CTRL, SHIFT = false, false
 function IsControlKeyDown() return CTRL end
+function IsShiftKeyDown() return SHIFT end
 
 fire("ADDON_LOADED", "InFlightEntertainment"); fire("PLAYER_LOGIN")
 SlashCmdList.INFLIGHTENTERTAINMENT("")
@@ -151,7 +152,7 @@ key(tostring(wrong)); CTRL = true; key("Z"); CTRL = false; assert(S.v[a] == 0 an
 local row = math.floor((a - 1) / 9)
 local b
 for c = 0, 8 do local j = row * 9 + c + 1; if j ~= a and S.puz[j] == 0 then b = j; break end end
-key("N"); assert(S.notesMode and S.notesBtn.text.text == "Notes: On")
+key("N"); assert(S.mode == "corner" and S.modeBtn.text.text == "Mode: Corner")
 assert(S.cells[S.sel].bg.color == "#7a5212", "gold selection in notes mode")
 local o1, o2 = S.sol[a] % 9 + 1, (S.sol[a] + 1) % 9 + 1
 S.cells[b]:Click(); key(tostring(S.sol[a])); key(tostring(o1)); S.pad[o2]:Click(); S.pad[o2]:Click()
@@ -159,12 +160,129 @@ assert(S:HasNote(b, o1) and not S:HasNote(b, o2), "notes toggle")
 assert(S:HasNote(b, S.sol[a]) and S.v[b] == 0, "note added")
 assert(S.cells[b].notes[S.sol[a]].text == tostring(S.sol[a]) and S.cells[b].digit.text == "")
 S.cells[a]:Click(); key(tostring(S.sol[a])); assert(S:HasNote(a, S.sol[a]))
-key("N"); assert(not S.notesMode and S.cells[S.sel].bg.color == "#1f6478", "blue selection again")
+key("N"); assert(S.mode == "normal" and S.cells[S.sel].bg.color == "#1f6478", "blue selection again")
 key(tostring(S.sol[a])) -- placing over a cell with notes clears its notes
 assert(S.v[a] == S.sol[a] and not S.g.notes[a] and not S:HasNote(b, S.sol[a]), "placing clears peer notes")
 S.undoBtn:Click(); assert(S.v[a] == 0 and S:HasNote(b, S.sol[a]) and S:HasNote(a, S.sol[a]), "undo restores notes")
 key(tostring(S.sol[a])); assert(S.v[a] == S.sol[a])
 print("sudoku: notes + undo OK")
+
+-- centre notes (Ctrl+digit): a cell's exact candidates, e.g. a hidden pair turned naked pair
+local c1 = empties[#empties - 1]
+local p1, p2 = S.sol[c1], S.sol[c1] % 9 + 1
+S.cells[c1]:Click(); key("N"); key(tostring(p1 % 9 + 1)); key(tostring((p1 + 4) % 9 + 1)); key("N") -- corner notes first
+local corner = g.notes[c1]
+CTRL = true; key(tostring(p1)); key("NUMPAD" .. p2); CTRL = false
+assert(S.frame.propagate == false, "Ctrl+digit swallowed")
+assert(S:HasCenter(c1, p1) and S:HasCenter(c1, p2) and S.v[c1] == 0, "centre notes added")
+assert(g.notes[c1] == corner, "corner notes kept alongside")
+for n = 1, 9 do assert(S.cells[c1].notes[n].text == "", "centre notes replace corner notes on screen") end
+local ctext = S.cells[c1].center.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+assert(ctext == table.concat({ math.min(p1, p2), math.max(p1, p2) }), "centre text " .. ctext)
+CTRL = true; key(tostring(p2)); CTRL = false
+assert(not S:HasCenter(c1, p2) and S:HasCenter(c1, p1), "Ctrl+digit toggles off")
+S.undoBtn:Click(); assert(S:HasCenter(c1, p2), "undo restores a centre note")
+CTRL = true; S.pad[(p1 + 2) % 9 + 1]:Click(); CTRL = false
+assert(S:HasCenter(c1, (p1 + 2) % 9 + 1), "Ctrl+click on the pad adds a centre note")
+-- five or more centre notes wrap onto two lines
+CTRL = true; for d = 1, 9 do if not S:HasCenter(c1, d) then key(tostring(d)) end end; CTRL = false
+assert(g.center[c1] == "123456789" and S.cells[c1].center.text:find("\n"), "nine centre notes on two lines")
+-- placing a digit in a peer clears it from centre notes; placing in the cell clears them all
+local peerCell
+for _, j in ipairs(empties) do
+    if j ~= c1 and S.v[j] == 0 and not S:Fixed(j) and math.floor((j - 1) / 9) == math.floor((c1 - 1) / 9) then peerCell = j; break end
+end
+assert(peerCell, "need an empty row peer")
+local pd = S.sol[peerCell]
+S.cells[peerCell]:Click(); key(tostring(pd))
+assert(not S:HasCenter(c1, pd), "placing in a peer clears the centre note")
+S.undoBtn:Click(); assert(S:HasCenter(c1, pd), "undo puts it back")
+S.cells[c1]:Click(); key("DELETE"); assert(not g.center[c1] and not g.notes[c1], "erase clears both kinds of notes")
+S.undoBtn:Click(); assert(g.center[c1] == "123456789" and g.notes[c1] == corner, "undo restores both")
+key(tostring(S.sol[c1])); assert(not g.center[c1] and S.cells[c1].center.text == "", "a placed digit clears centre notes")
+S.undoBtn:Click(); assert(g.center[c1])
+print("sudoku: centre notes OK")
+
+-------------------------------------------------- competitive controls
+-- Space cycles Normal -> Corner -> Centre -> Colour; the selection colour follows the mode
+local modeSel = { normal = "#1f6478", corner = "#7a5212", center = "#5b3a7a", color = "#2f6a3a" }
+local free = {}
+for _, j in ipairs(empties) do if S.v[j] == 0 and not S:Fixed(j) and not g.center[j] and not g.notes[j] then free[#free + 1] = j end end
+assert(#free >= 4, "need empty cells")
+local e1, e2, e3 = free[1], free[2], free[3]
+S.cells[e1]:Click()
+for _, m in ipairs({ "corner", "center", "color", "normal" }) do
+    key("SPACE"); assert(S.mode == m and S.frame.propagate == false, "Space -> " .. m)
+    assert(S.cells[e1].bg.color == modeSel[m], m .. " selection colour")
+    assert(S.modeBtn.text.text:find("^Mode: "), S.modeBtn.text.text)
+end
+S.modeBtn:Click(); assert(S.mode == "corner"); S.modeBtn:Click(); S.modeBtn:Click(); S.modeBtn:Click(); assert(S.mode == "normal")
+
+-- multi-select: Ctrl+click and Shift+click add, Ctrl+click again removes, plain click resets
+CTRL = true; S.cells[e2]:Click(); CTRL = false
+SHIFT = true; S.cells[e3]:Click(); SHIFT = false
+assert(#S:Selected() == 3 and S.sel == e3, "three cells selected")
+for _, j in ipairs({ e1, e2, e3 }) do assert(S.cells[j].bg.color == modeSel.normal, "every selected cell highlighted") end
+CTRL = true; S.cells[e2]:Click(); CTRL = false
+assert(#S:Selected() == 2 and not S.selSet[e2], "Ctrl+click a selected cell drops it")
+S.cells[e1]:Click(); assert(#S:Selected() == 1 and S.sel == e1, "plain click selects one")
+-- drag: press on one cell, move over others with the button held
+MOUSEDOWN = true
+S.cells[e1]:Fire("OnMouseDown", "LeftButton"); S.cells[e2]:Fire("OnEnter"); S.cells[e3]:Fire("OnEnter")
+MOUSEDOWN = false; S.cells[e1]:Click()      -- mouse-up over the first cell: selection kept
+assert(#S:Selected() == 3, "drag selects every cell passed over")
+S.cells[free[4]]:Fire("OnEnter"); assert(#S:Selected() == 3, "no drag after the button is released")
+-- Shift/Ctrl+arrows extend; plain arrows and WASD move a single cursor
+S.cells[e1]:Click(); SHIFT = true; key("RIGHT"); SHIFT = false; CTRL = true; key("DOWN"); CTRL = false
+assert(#S:Selected() == 3, "Shift/Ctrl+arrows extend the selection")
+key("D"); assert(#S:Selected() == 1 and S.frame.propagate == false, "WASD moves the cursor")
+local at = S.sel; key("A"); key("S"); key("W"); assert(S.sel == at - 1, "A left, S down, W up")
+
+-- batch entry: corner notes toggle on every selected cell together
+S.cells[e1]:Click(); CTRL = true; S.cells[e2]:Click(); S.cells[e3]:Click(); CTRL = false
+SHIFT = true; key("7"); SHIFT = false
+for _, j in ipairs({ e1, e2, e3 }) do assert(S:HasNote(j, 7), "corner 7 in every selected cell") end
+S:SetNote(e2, 7, false); S:Refresh()
+SHIFT = true; key("7"); SHIFT = false        -- not all had it: add to all
+for _, j in ipairs({ e1, e2, e3 }) do assert(S:HasNote(j, 7)) end
+SHIFT = true; key("7"); SHIFT = false        -- all had it: remove from all
+for _, j in ipairs({ e1, e2, e3 }) do assert(not S:HasNote(j, 7)) end
+CTRL = true; key("4"); CTRL = false
+for _, j in ipairs({ e1, e2, e3 }) do assert(S:HasCenter(j, 4), "centre 4 in every selected cell") end
+S.undoBtn:Click(); for _, j in ipairs({ e1, e2, e3 }) do assert(not S:HasCenter(j, 4), "one undo takes back the batch") end
+
+-- redo: Ctrl+Y and Ctrl+Shift+Z put it back; a new move ends the redo chain
+CTRL = true; key("Y"); CTRL = false
+for _, j in ipairs({ e1, e2, e3 }) do assert(S:HasCenter(j, 4), "Ctrl+Y redoes") end
+CTRL = true; key("Z"); SHIFT = true; key("Z"); SHIFT = false; CTRL = false
+assert(S:HasCenter(e1, 4), "Ctrl+Shift+Z redoes")
+S.redoBtn:Click(); assert(S.toast.text.text == "Nothing to redo")
+S.cells[e1]:Click(); CTRL = true; key("Z"); CTRL = false; key(tostring(S.sol[e1]))
+assert(#S.redo == 0, "a new move clears redo"); S.undoBtn:Click()
+
+-- colour: Ctrl+Shift+digit or Colour mode tints any cell, givens too; erase clears it
+local gv = givens[1]
+S.cells[e1]:Click(); CTRL = true; S.cells[gv]:Click(); CTRL = false
+CTRL, SHIFT = true, true; key("2"); CTRL, SHIFT = false, false
+assert(g.color[e1] == 2 and g.color[gv] == 2 and S.cells[gv].tint:IsShown() and S.cells[gv].tint.color == "#d9534f", "colour 2 on both")
+assert(S.v[e1] == 0 and S.v[gv] == S.puz[gv], "colouring leaves digits alone")
+key("SPACE"); key("SPACE"); key("SPACE"); assert(S.mode == "color")
+assert(S.pad[5].swatch:IsShown() and S.pad[5].count.text == "", "pad shows colour swatches")
+key("5"); assert(g.color[e1] == 5 and g.color[gv] == 5, "Colour mode recolours")
+key("5"); assert(not g.color[e1] and not S.cells[e1].tint:IsShown(), "same colour again clears it")
+key("6"); key("DELETE"); assert(not g.color[e1] and not g.color[gv], "erase in Colour mode clears colours")
+key("6"); key("SPACE"); assert(S.mode == "normal" and not S.pad[5].swatch:IsShown())
+S.cells[e1]:Click(); key("BACKSPACE"); assert(not g.color[e1] and g.color[gv] == 6, "Normal-mode erase clears colour last")
+S.undoBtn:Click(); assert(g.color[e1] == 6)
+
+-- normal entry into several cells at once; same digit again clears them
+S.cells[e1]:Click(); CTRL = true; S.cells[e2]:Click(); CTRL = false
+local m0 = g.mistakes
+key("8"); assert(S.v[e1] == 8 and S.v[e2] == 8, "digit placed in every selected cell")
+assert(g.mistakes == m0 + (S.sol[e1] ~= 8 and 1 or 0) + (S.sol[e2] ~= 8 and 1 or 0), "mistakes per cell")
+key("8"); assert(S.v[e1] == 0 and S.v[e2] == 0, "same digit again clears them")
+S.cells[e1]:Click()
+print("sudoku: competitive controls (modes, multi-select, batch entry, colours, redo, WASD) OK")
 
 -- arrows (wrap around)
 S.cells[9]:Click(); key("RIGHT"); assert(S.sel == 1)
@@ -190,7 +308,8 @@ print("sudoku: arrows, hint, timer OK")
 -------------------------------------------------- /reload: progress restored from SavedVariables
 local function copy(t) if type(t) ~= "table" then return t end local r = {} for k, v in pairs(t) do r[copy(k)] = copy(v) end return r end
 key("N"); S.cells[empties[2] == b and empties[3] or empties[2]]:Click(); key("3"); key("N")
-local snap = { cells = g.cells, time = g.time, mistakes = g.mistakes, hints = g.hints, notes = copy(g.notes) }
+local snap = { cells = g.cells, time = g.time, mistakes = g.mistakes, hints = g.hints, notes = copy(g.notes), center = copy(g.center) }
+assert(next(g.center), "centre notes in the saved record")
 back()
 assert(card().status.text == "Today's dailies: 0/3 solved, 1 in progress", card().status.text)
 S.frame:Hide(); IFE.instances.sudoku = nil
@@ -198,7 +317,10 @@ IFE.db.sudoku = copy(IFE.db.sudoku)
 local S2 = startGame()
 assert(S2 ~= S); S = S2; g = S.g
 assert(g.cells == snap.cells and g.time == snap.time and g.mistakes == snap.mistakes and g.hints == snap.hints)
-for i = 1, 81 do assert((g.notes[i] or "") == (snap.notes[i] or ""), "notes restored") end
+for i = 1, 81 do
+    assert((g.notes[i] or "") == (snap.notes[i] or ""), "notes restored")
+    assert((g.center[i] or "") == (snap.center[i] or ""), "centre notes restored")
+end
 assert(S.v[h] == S.sol[h] and g.locked[h] and S:Fixed(h))
 assert(S.timer.text == string.format("%d:%02d", math.floor(g.time / 60), math.floor(g.time) % 60))
 print("sudoku: progress restored after reload (" .. S.timer.text .. ", " .. g.mistakes .. " mistakes, " .. g.hints .. " hint)")

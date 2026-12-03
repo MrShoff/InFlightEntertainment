@@ -1,5 +1,6 @@
 -- Sudoku: Easy / Medium / Hard daily puzzles plus unlimited practice puzzles.
--- Number pad + keyboard entry, pencil-mark notes (auto-cleared from peers), undo, erase,
+-- Competitive-solver controls: Normal / Corner / Centre / Colour input modes (Space cycles;
+-- Shift, Ctrl, Ctrl+Shift pick one per entry), multi-cell selection, undo/redo, erase,
 -- hints, conflict highlighting, optional "show mistakes", a timer that pauses while the
 -- window is hidden, and per-difficulty records. The current puzzle of every slot
 -- (daily/practice x difficulty) is kept in IFE.db.sudoku and survives /reload.
@@ -16,8 +17,21 @@ local C = {
     boxLine = "#b08a50", thinLine = "#3d3122", cell = "#17120d",
     peer = "#2c2318", same = "#4e3a16", sel = "#1f6478", selNotes = "#7a5212", conflict = "#4f1a13",
     given = "#ffffff", entry = "#79c3ff", hint = "#ffd100", wrong = "#ff5a4a",
-    note = "#c4ae86", key = "#3a2e22",
+    note = "#c4ae86", center = "#f2e6c8", key = "#3a2e22",
 }
+-- input modes (Space cycles them); the selection colour shows which one is active
+local MODES = { "normal", "corner", "center", "color" }
+local MODE_NAME = { normal = "Normal", corner = "Corner", center = "Centre", color = "Colour" }
+local MODE_SEL = { normal = "#1f6478", corner = "#7a5212", center = "#5b3a7a", color = "#2f6a3a" }
+-- cell colours 1-9 for Colour mode
+local PALETTE = { "#9a9a9a", "#d9534f", "#e8913a", "#e8d23a", "#5cb85c", "#3ab0b0", "#4a7fd9", "#9a5cd9", "#d95ca8" }
+
+-- held modifiers pick a mode for one entry: Shift = corner, Ctrl = centre, Ctrl+Shift = colour
+local function ModifierMode()
+    local ctrl = IsControlKeyDown and IsControlKeyDown()
+    local shift = IsShiftKeyDown and IsShiftKeyDown()
+    if ctrl and shift then return "color" elseif ctrl then return "center" elseif shift then return "corner" end
+end
 local CELL, THIN, THICK = 48, 1, 3
 local BOXW = CELL * 3 + THIN * 2
 local GRIDW = BOXW * 3 + THICK * 2
@@ -78,7 +92,7 @@ end
 local function NewRecord(mode, diff, idx, day)
     local e = List(diff)[idx]
     return { mode = mode, diff = diff, idx = idx, day = day, cells = e:sub(1, 81),
-        notes = {}, locked = {}, time = 0, mistakes = 0, hints = 0, done = false }
+        notes = {}, center = {}, color = {}, locked = {}, time = 0, mistakes = 0, hints = 0, done = false }
 end
 
 -- a saved record still matches the puzzle bank (it may have been regenerated)
@@ -91,6 +105,8 @@ local function Valid(rec, diff)
         if g ~= "0" and rec.cells:sub(i, i) ~= g then return false end
     end
     if type(rec.notes) ~= "table" then rec.notes = {} end
+    if type(rec.center) ~= "table" then rec.center = {} end
+    if type(rec.color) ~= "table" then rec.color = {} end
     if type(rec.locked) ~= "table" then rec.locked = {} end
     rec.time, rec.mistakes, rec.hints = tonumber(rec.time) or 0, tonumber(rec.mistakes) or 0, tonumber(rec.hints) or 0
     return true
@@ -151,6 +167,10 @@ function S:Build()
             -(math.floor(r / 3) * (BOXW + THICK) + (r % 3) * (CELL + THIN)))
         cell.bg = IFE.Rect(cell, "BACKGROUND", C.cell)
         cell.bg:SetAllPoints()
+        -- Colour mode tint, inset so the selection colour still shows as a ring around it
+        cell.tint = IFE.Rect(cell, "BORDER", "#ffffff", 0.45)
+        cell.tint:SetPoint("TOPLEFT", 3, -3); cell.tint:SetPoint("BOTTOMRIGHT", -3, 3)
+        cell.tint:Hide()
         local hl = IFE.Rect(cell, "HIGHLIGHT", "#ffffff", 0.07)
         hl:SetAllPoints()
         cell.digit = IFE.Text(cell, 26, C.given, IFE.FONT, "OUTLINE")
@@ -161,7 +181,13 @@ function S:Build()
             n:SetPoint("CENTER", ((d - 1) % 3 - 1) * 15, -(math.floor((d - 1) / 3) - 1) * 14)
             cell.notes[d] = n
         end
-        cell:SetScript("OnClick", function() self:Select(i) end)
+        -- centre notes: the cell's full candidate list (e.g. a hidden pair narrowed to a naked pair)
+        cell.center = IFE.Text(cell, 12, C.center, IFE.FONT_PLAIN)
+        cell.center:SetPoint("CENTER", 0, 0)
+        -- click selects; drag, Ctrl+click or Shift+click selects several cells
+        cell:SetScript("OnMouseDown", function(_, btn) if btn == "LeftButton" then self:CellDown(i) end end)
+        cell:SetScript("OnEnter", function() self:CellEnter(i) end)
+        cell:SetScript("OnClick", function() self:CellClick(i) end)
         self.cells[i] = cell
     end
 
@@ -217,43 +243,50 @@ function S:BuildSide()
     self.pad = {}
     for d = 1, 9 do
         local b = IFE.Button(pad, KW, KH, tostring(d), { kind = "key", bg = C.key, fg = "#ffffff", size = 20 }, function()
-            self:Input(d)
+            self:Input(d, ModifierMode())
         end)
         b:SetPoint("TOPLEFT", ((d - 1) % 3) * (KW + KG), -math.floor((d - 1) / 3) * (KH + KG))
         b.count = IFE.Text(b, 10, C.note, IFE.FONT_PLAIN)
         b.count:SetPoint("BOTTOMRIGHT", -6, 5)
+        b.swatch = IFE.Rect(b, "ARTWORK", PALETTE[d], 0.85)
+        b.swatch:SetPoint("TOPLEFT", 7, -7); b.swatch:SetPoint("BOTTOMRIGHT", -7, 7)
+        b.swatch:Hide()
         self.pad[d] = b
     end
 
     -- tools
     local TW = (pad:GetWidth() - 6) / 2
-    local function tool(label, col, row, fn, tip)
-        local b = IFE.Button(side, TW, 24, label, { size = 12 }, fn)
+    local function tool(label, col, row, fn, tip, w)
+        local b = IFE.Button(side, w or TW, 24, label, { size = 12 }, fn)
         b:SetPoint("TOPLEFT", pad, "BOTTOMLEFT", col * (TW + 6), -12 - row * 30)
         IFE.Tooltip(b, tip[1], tip[2])
         return b
     end
-    self.undoBtn = tool("Undo", 0, 0, function() self:Undo() end, { "Undo", "Take back your last move (Ctrl-Z)." })
-    self.eraseBtn = tool("Erase", 1, 0, function() self:Erase() end, { "Erase", "Clear the selected cell (Backspace, Delete or 0)." })
-    self.notesBtn = tool("Notes: Off", 0, 1, function() self:ToggleNotes() end,
-        { "Notes", "Pencil marks: digits go in as small notes instead of answers (N). Hold Shift to add a single note." })
+    self.undoBtn = tool("Undo", 0, 0, function() self:Undo() end, { "Undo", "Take back your last move (Ctrl+Z)." })
+    self.redoBtn = tool("Redo", 1, 0, function() self:Redo() end, { "Redo", "Put back a move you undid (Ctrl+Y or Ctrl+Shift+Z)." })
+    self.eraseBtn = tool("Erase", 0, 1, function() self:Erase() end,
+        { "Erase", "Clear the selected cells (Backspace, Delete or 0): digits first, then notes, then colours." })
     self.hintBtn = tool("Hint", 1, 1, function() self:Hint() end, { "Hint", "Reveal the selected cell. Hints are counted, and a hinted solve doesn't set a best time." })
+    self.modeBtn = tool("Mode: Normal", 0, 2, function() self:CycleMode() end, { "Input mode (Space)",
+        "Normal: digits are answers.\nCorner: small pencil marks.\nCentre: a cell's exact candidates, e.g. a hidden pair narrowed to a naked pair.\nColour: 1-9 tint the selected cells.\n\n" ..
+        "Hold Shift for corner, Ctrl for centre, Ctrl+Shift for colour, whatever the mode. N switches between Normal and Corner.\n\n" ..
+        "Select several cells by dragging, Ctrl+click or Shift+click, or Ctrl/Shift+arrows." }, pad:GetWidth())
 
     self.mistakeBox = IFE.Check(side, "Show mistakes", function() return DB().showMistakes end, function()
         local d = DB(); d.showMistakes = not d.showMistakes
         self:Refresh()
     end)
-    self.mistakeBox:SetPoint("TOPLEFT", pad, "BOTTOMLEFT", 0, -74)
+    self.mistakeBox:SetPoint("TOPLEFT", pad, "BOTTOMLEFT", 0, -102)
     IFE.Tooltip(self.mistakeBox, "Show mistakes", "When checked, a wrong digit turns red as soon as you place it. Clashing digits are always red.")
 
     local d2 = IFE.Divider(side)
-    d2:SetPoint("TOPLEFT", 14, -354); d2:SetPoint("TOPRIGHT", -14, -354)
+    d2:SetPoint("TOPLEFT", 14, -380); d2:SetPoint("TOPRIGHT", -14, -380)
     self.recTitle = IFE.Label(side, "GameFontNormal", "heading")
-    self.recTitle:SetPoint("TOP", 0, -366)
+    self.recTitle:SetPoint("TOP", 0, -390)
     self.recLine1 = IFE.Label(side, "GameFontHighlightSmall")
-    self.recLine1:SetPoint("TOP", 0, -386)
+    self.recLine1:SetPoint("TOP", 0, -410)
     self.recLine2 = IFE.Label(side, "GameFontHighlightSmall", "muted")
-    self.recLine2:SetPoint("TOP", 0, -404)
+    self.recLine2:SetPoint("TOP", 0, -428)
 end
 
 function S:BuildSummary()
@@ -296,8 +329,11 @@ function S:BuildSummary()
 end
 
 ---------------------------------------------------------------------------
--- Keyboard: digits, Backspace/Delete/0, arrows, N, Ctrl-Z go to the game while
--- it's open; everything else (Escape, chat, movement) still reaches the client.
+-- Keyboard (the usual competitive-solver keys): 1-9 / numpad enter in the current mode
+-- (Shift corner, Ctrl centre, Ctrl+Shift colour); Backspace/Delete/0 clear; arrows or
+-- WASD move (Ctrl/Shift extend the selection); Space cycles modes, N toggles corner;
+-- Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo. These go to the game while it's open;
+-- everything else (Escape, chat, bindings) still reaches the client.
 ---------------------------------------------------------------------------
 function S:UpdateKeyboardCapture()
     local want = self.frame:IsVisible() and not IFE.InCombat()
@@ -305,28 +341,36 @@ function S:UpdateKeyboardCapture()
     if want then pcall(self.frame.SetPropagateKeyboardInput, self.frame, true) end
 end
 
-local MOVES = { UP = { -1, 0 }, DOWN = { 1, 0 }, LEFT = { 0, -1 }, RIGHT = { 0, 1 } }
+local MOVES = { UP = { -1, 0 }, DOWN = { 1, 0 }, LEFT = { 0, -1 }, RIGHT = { 0, 1 },
+    W = { -1, 0 }, S = { 1, 0 }, A = { 0, -1 }, D = { 0, 1 } }
 
 function S:OnKey(key)
     local action
     local g = self.g
     if g and not g.done and not self.summary:IsShown() and not IsAltKeyDown() then
-        if IsControlKeyDown() then
-            if key == "Z" then action = function() self:Undo() end end
-        else
-            local d = key:match("^NUMPAD(%d)$") or key:match("^(%d)$")
-            if d and self.sel then
-                d = tonumber(d)
-                local shift = IsShiftKeyDown and IsShiftKeyDown()
-                if d == 0 then action = function() self:Erase() end
-                else action = function() self:Input(d, shift) end end
-            elseif (key == "BACKSPACE" or key == "DELETE") and self.sel then
-                action = function() self:Erase() end
-            elseif MOVES[key] then
-                action = function() self:Move(MOVES[key][1], MOVES[key][2]) end
-            elseif key == "N" then
-                action = function() self:ToggleNotes() end
+        local ctrl = IsControlKeyDown()
+        local shift = IsShiftKeyDown and IsShiftKeyDown()
+        local d = key:match("^NUMPAD(%d)$") or key:match("^(%d)$")
+        if ctrl and key == "Z" then
+            action = shift and function() self:Redo() end or function() self:Undo() end
+        elseif ctrl and key == "Y" then
+            action = function() self:Redo() end
+        elseif d and self.sel then
+            d = tonumber(d)
+            if d == 0 then action = function() self:Erase() end
+            else
+                local how = ModifierMode()
+                action = function() self:Input(d, how) end
             end
+        elseif (key == "BACKSPACE" or key == "DELETE") and self.sel then
+            action = function() self:Erase() end
+        elseif MOVES[key] then
+            local extend = ctrl or shift
+            action = function() self:Move(MOVES[key][1], MOVES[key][2], extend) end
+        elseif key == "SPACE" and not ctrl then
+            action = function() self:CycleMode() end
+        elseif key == "N" and not ctrl then
+            action = function() self:ToggleNotes() end
         end
     end
     if IFE.InCombat() then action = nil end -- combat: keys belong to the player, not the game
@@ -339,29 +383,51 @@ end
 ---------------------------------------------------------------------------
 function S:Fixed(i) return self.puz[i] ~= 0 or self.g.locked[i] == true end
 
-function S:HasNote(i, d)
-    local s = self.g.notes[i]
-    return s ~= nil and s:find(tostring(d), 1, true) ~= nil
+-- notes are saved as digit strings per cell ("27"): g.notes = corner marks, g.center = centre marks
+local function MarkHas(t, i, d)
+    local s = t[i]
+    return type(s) == "string" and s:find(tostring(d), 1, true) ~= nil
 end
 
-function S:SetNote(i, d, on)
+local function MarkSet(t, i, d, on)
     local s = ""
     for k = 1, 9 do
-        local has = (k == d) and on or (k ~= d and self:HasNote(i, k))
+        local has = (k == d) and on or (k ~= d and MarkHas(t, i, k))
         if has then s = s .. k end
     end
-    self.g.notes[i] = s ~= "" and s or nil
+    t[i] = s ~= "" and s or nil
 end
+
+function S:HasNote(i, d) return MarkHas(self.g.notes, i, d) end
+function S:SetNote(i, d, on) MarkSet(self.g.notes, i, d, on) end
+function S:HasCenter(i, d) return MarkHas(self.g.center, i, d) end
+function S:SetCenter(i, d, on) MarkSet(self.g.center, i, d, on) end
 
 function S:SaveCells()
     self.g.cells = table.concat(self.v)
     self.g.started = true
 end
 
+-- one undo step = the before-state of every cell it touched: { i, digit, corner, centre, colour }
+function S:Snap(i)
+    local g = self.g
+    return { i, self.v[i], g.notes[i], g.center[i], g.color[i] }
+end
+
+function S:Restore(c)
+    local i, g = c[1], self.g
+    if not self:Fixed(i) then -- a hint may have locked the cell since
+        self.v[i] = c[2]
+        g.notes[i], g.center[i] = c[3], c[4]
+    end
+    g.color[i] = c[5] -- colours work on any cell
+end
+
 function S:Push(changes)
     local u = self.undo
     u[#u + 1] = changes
     if #u > UNDO_MAX then table.remove(u, 1) end
+    self.redo = {} -- a new move ends the redo chain
 end
 
 function S:Load(rec)
@@ -373,8 +439,9 @@ function S:Load(rec)
         self.sol[i] = tonumber(e:sub(81 + i, 81 + i))
         self.v[i] = tonumber(rec.cells:sub(i, i))
     end
-    self.undo = {}
-    self.sel = nil
+    self.undo, self.redo = {}, {}
+    self.sel, self.selSet = nil, {}
+    self.mode = self.mode or "normal"
     self.summary:Hide()
     self.toast:Hide()
     self:Refresh()
@@ -443,78 +510,209 @@ end
 ---------------------------------------------------------------------------
 -- Player actions
 ---------------------------------------------------------------------------
-function S:Select(i)
+-- Selection: self.sel is the cursor, self.selSet every selected cell (the cursor included).
+function S:Select(i, add)
     if not self.g or self.g.done then return end
+    if add then
+        if self.selSet[i] and i ~= self.sel then -- Ctrl/Shift+click a selected cell: deselect it
+            self.selSet[i] = nil
+            self:Refresh()
+            return false
+        end
+        self.selSet[i] = true
+    else
+        self.selSet = { [i] = true }
+    end
+    self.sel = i
+    self:Refresh()
+    return true
+end
+
+function S:Selected()
+    local out = {}
+    for i = 1, 81 do if self.selSet[i] then out[#out + 1] = i end end
+    return out
+end
+
+local function AddKey()
+    return (IsControlKeyDown and IsControlKeyDown()) or (IsShiftKeyDown and IsShiftKeyDown()) or false
+end
+
+-- mouse: press selects (Ctrl/Shift add), dragging over cells adds them; OnClick is the
+-- fallback for clicks that didn't come with a mouse-down (keyboard-driven clicks)
+function S:CellDown(i)
+    self.downAt = i
+    self.dragging = self:Select(i, AddKey()) ~= false
+end
+
+function S:CellEnter(i)
+    if not self.dragging then return end
+    if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then self.dragging = false; return end
+    if not self.selSet[i] and self.g and not self.g.done then
+        self.selSet[i] = true
+        self.sel = i
+        self:Refresh()
+    end
+end
+
+function S:CellClick(i)
+    local handled = self.downAt == i
+    self.downAt, self.dragging = nil, false
+    if not handled then self:Select(i, AddKey()) end
+end
+
+function S:Move(dr, dc, extend)
+    local i
+    if not self.sel then i = 41 else
+        local r, c = (ROW[self.sel] - 1 + dr) % 9, (COL[self.sel] - 1 + dc) % 9
+        i = r * 9 + c + 1
+    end
+    if extend then self.selSet[i] = true else self.selSet = { [i] = true } end
     self.sel = i
     self:Refresh()
 end
 
-function S:Move(dr, dc)
-    if not self.sel then self.sel = 41 else
-        local r, c = (ROW[self.sel] - 1 + dr) % 9, (COL[self.sel] - 1 + dc) % 9
-        self.sel = r * 9 + c + 1
+function S:SetMode(mode)
+    self.mode = mode
+    self:Refresh()
+end
+
+function S:CycleMode()
+    for n, m in ipairs(MODES) do
+        if m == self.mode then return self:SetMode(MODES[n % #MODES + 1]) end
     end
-    self:Refresh()
+    self:SetMode("normal")
 end
 
+-- N: the classic pencil toggle, Normal <-> Corner
 function S:ToggleNotes()
-    self.notesMode = not self.notesMode
-    self:Refresh()
+    self:SetMode(self.mode == "corner" and "normal" or "corner")
 end
 
-function S:Input(d, asNote)
-    local g, i = self.g, self.sel
-    if g and not g.done and not i then self.toast:Show_("Select a cell first", 1.2); return end
-    if not g or g.done or not i or self:Fixed(i) then return end
-    if self.notesMode or asNote then
-        if self.v[i] ~= 0 then return end -- notes only go in empty cells
-        self:Push({ { i, 0, g.notes[i] } })
-        self:SetNote(i, d, not self:HasNote(i, d))
+-- Enter digit d into every selected cell. how: "normal" / "corner" / "center" / "color",
+-- or nil for the current mode. Notes and colours toggle: if every target already has
+-- the mark it's removed, otherwise it's added to all of them.
+function S:Input(d, how)
+    local g = self.g
+    if g and not g.done and not self.sel then self.toast:Show_("Select a cell first", 1.2); return end
+    if not g or g.done or not self.sel then return end
+    local mode = how or self.mode
+    local cells = self:Selected()
+
+    if mode == "color" then
+        local all = true
+        for _, i in ipairs(cells) do if g.color[i] ~= d then all = false end end
+        local ch = {}
+        for _, i in ipairs(cells) do ch[#ch + 1] = self:Snap(i) end
+        self:Push(ch)
+        for _, i in ipairs(cells) do g.color[i] = (not all) and d or nil end
         g.started = true
         self:Refresh()
         return
     end
-    if self.v[i] == d then self:Erase(); return end -- typing the same digit again clears it
-    local changes = { { i, self.v[i], g.notes[i] } }
-    for _, j in ipairs(PEERS[i]) do
-        if self:HasNote(j, d) then changes[#changes + 1] = { j, self.v[j], g.notes[j] } end
+
+    local edit = {}
+    for _, i in ipairs(cells) do if not self:Fixed(i) then edit[#edit + 1] = i end end
+    if #edit == 0 then return end
+
+    if mode == "corner" or mode == "center" then
+        local open = {}
+        for _, i in ipairs(edit) do if self.v[i] == 0 then open[#open + 1] = i end end -- notes only go in empty cells
+        if #open == 0 then return end
+        local has = mode == "corner" and self.HasNote or self.HasCenter
+        local set = mode == "corner" and self.SetNote or self.SetCenter
+        local all = true
+        for _, i in ipairs(open) do if not has(self, i, d) then all = false end end
+        local ch = {}
+        for _, i in ipairs(open) do ch[#ch + 1] = self:Snap(i) end
+        self:Push(ch)
+        for _, i in ipairs(open) do set(self, i, d, not all) end
+        g.started = true
+        self:Refresh()
+        return
     end
-    self:Push(changes)
-    self.v[i] = d
-    g.notes[i] = nil
-    for n = 2, #changes do self:SetNote(changes[n][1], d, false) end
-    if d ~= self.sol[i] then g.mistakes = g.mistakes + 1 end
+
+    -- normal: place the digit (typing the same digit again clears it)
+    local same = true
+    for _, i in ipairs(edit) do if self.v[i] ~= d then same = false end end
+    local touched, ch = {}, {}
+    local function snap(j) if not touched[j] then touched[j] = true; ch[#ch + 1] = self:Snap(j) end end
+    for _, i in ipairs(edit) do snap(i) end
+    if same then
+        self:Push(ch)
+        for _, i in ipairs(edit) do self.v[i] = 0 end
+        self:SaveCells()
+        self:Refresh()
+        return
+    end
+    for _, i in ipairs(edit) do
+        for _, j in ipairs(PEERS[i]) do
+            if self:HasNote(j, d) or self:HasCenter(j, d) then snap(j) end
+        end
+    end
+    self:Push(ch)
+    for _, i in ipairs(edit) do
+        if self.v[i] ~= d and d ~= self.sol[i] then g.mistakes = g.mistakes + 1 end
+        self.v[i] = d
+        g.notes[i], g.center[i] = nil, nil
+        for _, j in ipairs(PEERS[i]) do self:SetNote(j, d, false); self:SetCenter(j, d, false) end
+    end
     self:SaveCells()
     self:Refresh()
     if self:IsSolved() then self:Complete() end
 end
 
+-- Clear the selected cells: digits first; then notes (Corner/Centre mode clear their own
+-- kind first, Normal clears both); then colours. Colour mode clears colours.
 function S:Erase()
-    local g, i = self.g, self.sel
-    if not g or g.done or not i or self:Fixed(i) then return end
-    if self.v[i] == 0 and not g.notes[i] then return end
-    self:Push({ { i, self.v[i], g.notes[i] } })
-    if self.v[i] ~= 0 then self.v[i] = 0 else g.notes[i] = nil end
-    self:SaveCells()
+    local g = self.g
+    if not g or g.done or not self.sel then return end
+    local cells = self:Selected()
+    local edit = {}
+    for _, i in ipairs(cells) do if not self:Fixed(i) then edit[#edit + 1] = i end end
+    local function any(list, f) for _, i in ipairs(list) do if f(i) then return true end end return false end
+    local mode, kind = self.mode
+    if mode == "color" then kind = "color"
+    elseif any(edit, function(i) return self.v[i] ~= 0 end) then kind = "digit"
+    elseif mode == "corner" and any(edit, function(i) return g.notes[i] end) then kind = "corner"
+    elseif mode == "center" and any(edit, function(i) return g.center[i] end) then kind = "center"
+    elseif any(edit, function(i) return g.notes[i] or g.center[i] end) then kind = "notes"
+    else kind = "color" end
+    local targets = kind == "color" and cells or edit
+    if kind == "color" and not any(cells, function(i) return g.color[i] end) then return end
+    local ch = {}
+    for _, i in ipairs(targets) do ch[#ch + 1] = self:Snap(i) end
+    self:Push(ch)
+    for _, i in ipairs(targets) do
+        if kind == "digit" then self.v[i] = 0
+        elseif kind == "corner" then g.notes[i] = nil
+        elseif kind == "center" then g.center[i] = nil
+        elseif kind == "notes" then g.notes[i], g.center[i] = nil, nil
+        else g.color[i] = nil end
+    end
+    if kind == "digit" then self:SaveCells() end
     self:Refresh()
 end
 
-function S:Undo()
+function S:Step(from, to, empty)
     local g = self.g
     if not g or g.done then return end
-    local changes = table.remove(self.undo)
-    if not changes then self.toast:Show_("Nothing to undo", 1.2); return end
-    for _, c in ipairs(changes) do
-        local i = c[1]
-        if not self:Fixed(i) then -- a hint may have locked the cell since
-            self.v[i] = c[2]
-            g.notes[i] = c[3]
-        end
-    end
+    local changes = table.remove(from)
+    if not changes then self.toast:Show_(empty, 1.2); return end
+    local back = {}
+    for _, c in ipairs(changes) do back[#back + 1] = self:Snap(c[1]) end
+    for _, c in ipairs(changes) do self:Restore(c) end
+    to[#to + 1] = back
+    if #to > UNDO_MAX then table.remove(to, 1) end
     self.sel = changes[1][1]
+    self.selSet = { [self.sel] = true }
     self:SaveCells()
     self:Refresh()
+    if self:IsSolved() then self:Complete() end
 end
+
+function S:Undo() self:Step(self.undo, self.redo, "Nothing to undo") end
+function S:Redo() self:Step(self.redo, self.undo, "Nothing to redo") end
 
 function S:Hint()
     local g = self.g
@@ -531,11 +729,11 @@ function S:Hint()
     if not i then return end
     local d = self.sol[i]
     self.v[i] = d
-    g.notes[i] = nil
+    g.notes[i], g.center[i] = nil, nil
     g.locked[i] = true
-    for _, j in ipairs(PEERS[i]) do if self:HasNote(j, d) then self:SetNote(j, d, false) end end
+    for _, j in ipairs(PEERS[i]) do self:SetNote(j, d, false); self:SetCenter(j, d, false) end
     g.hints = g.hints + 1
-    self.sel = i
+    self.sel, self.selSet = i, { [i] = true }
     self:SaveCells()
     self:Refresh()
     if self:IsSolved() then self:Complete() end
@@ -545,7 +743,7 @@ function S:Complete()
     local g = self.g
     g.done = true
     g.time = math.floor(g.time)
-    self.sel = nil
+    self.sel, self.selSet = nil, {}
     local st = DB().stats[g.diff]
     st.solved = (st.solved or 0) + 1
     if g.mode == "daily" then
@@ -599,6 +797,18 @@ function S:TitleText()
     return "Practice " .. DIFF_NAME[g.diff] .. "  #" .. g.idx
 end
 
+-- centre notes: one line up to four digits, two lines beyond; the selected digit is gold
+local function CenterText(s, selV)
+    local out = {}
+    for k = 1, #s do
+        local ch = s:sub(k, k)
+        if tonumber(ch) == selV then ch = "|cff" .. C.hint:sub(2) .. ch .. "|r" end
+        out[#out + 1] = ch
+        if #s > 4 and k == math.ceil(#s / 2) then out[#out + 1] = "\n" end
+    end
+    return table.concat(out)
+end
+
 function S:Refresh()
     local g = self.g
     if not g then return end
@@ -608,16 +818,21 @@ function S:Refresh()
     local bad = self:Conflicts()
     local showM = d.showMistakes
     local placed = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    local nSel = 0
+    for _ in pairs(self.selSet) do nSel = nSel + 1 end
+    local single = nSel <= 1 -- row/column/box shading only for a single cursor
     for i = 1, 81 do
         local cell, v = self.cells[i], self.v[i]
         local bg = C.cell
         if sel then
-            if i == sel then bg = self.notesMode and C.selNotes or C.sel -- gold while pencilling notes, blue when placing digits
+            if self.selSet[i] then bg = MODE_SEL[self.mode] -- the selection colour shows the input mode
             elseif selV ~= 0 and v == selV then bg = C.same
-            elseif IsPeer(i, sel) then bg = C.peer end
+            elseif single and IsPeer(i, sel) then bg = C.peer end
         end
-        if bad[i] and i ~= sel then bg = C.conflict end
+        if bad[i] and not self.selSet[i] then bg = C.conflict end
         IFE.SetColor(cell.bg, bg)
+        local tint = g.color[i] and PALETTE[g.color[i]]
+        if tint then IFE.SetColor(cell.tint, tint, 0.45); cell.tint:Show() else cell.tint:Hide() end
         if v ~= 0 then
             placed[v] = placed[v] + 1
             local col
@@ -628,10 +843,13 @@ function S:Refresh()
             cell.digit:SetText(tostring(v))
             cell.digit:SetTextColor(IFE.Hex(col))
             for n = 1, 9 do cell.notes[n]:SetText("") end
+            cell.center:SetText("")
         else
             cell.digit:SetText("")
-            for n = 1, 9 do
-                local on = self:HasNote(i, n)
+            local cs = g.center[i]
+            cell.center:SetText(cs and CenterText(cs, selV) or "")
+            for n = 1, 9 do -- a cell's centre notes replace its corner notes on screen (both are kept)
+                local on = not cs and self:HasNote(i, n)
                 cell.notes[n]:SetText(on and tostring(n) or "")
                 if on then cell.notes[n]:SetTextColor(IFE.Hex(n == selV and C.hint or C.note)) end
             end
@@ -639,17 +857,19 @@ function S:Refresh()
     end
     for n = 1, 9 do
         local b, left = self.pad[n], 9 - placed[n]
-        b.count:SetText(left > 0 and tostring(left) or "")
-        b:SetAlpha(left > 0 and 1 or 0.45)
-        b:SetStyleColors(nil, self.notesMode and C.note or "#ffffff")
+        local colorMode = self.mode == "color"
+        b.count:SetText((left > 0 and not colorMode) and tostring(left) or "")
+        b:SetAlpha((left > 0 or colorMode) and 1 or 0.45)
+        b:SetStyleColors(nil, self.mode == "corner" and C.note or self.mode == "center" and C.center or "#ffffff")
+        if colorMode then b.swatch:Show() else b.swatch:Hide() end
     end
     for _, k in ipairs(DIFFS) do
         local b = self.diffBtns[k]
         if k == g.diff then b:LockHighlight(); b:SetStyleColors(nil, "#ffffff")
         else b:UnlockHighlight(); b.fg = T.heading; b.text:SetTextColor(T.heading[1], T.heading[2], T.heading[3]) end
     end
-    self.notesBtn:SetLabel(self.notesMode and "Notes: On" or "Notes: Off")
-    if self.notesMode then self.notesBtn:LockHighlight() else self.notesBtn:UnlockHighlight() end
+    self.modeBtn:SetLabel("Mode: " .. MODE_NAME[self.mode])
+    if self.mode ~= "normal" then self.modeBtn:LockHighlight() else self.modeBtn:UnlockHighlight() end
     self.title:SetText(self:TitleText())
     self.timer:SetText(Clock(g.time))
     self.counts:SetText("Mistakes " .. g.mistakes .. "     Hints " .. g.hints)
@@ -659,14 +879,18 @@ function S:Refresh()
     self.recLine2:SetText("Daily puzzles solved: " .. (st.daily or 0))
     if g.done then
         self.info:SetText(string.format("Solved in %s with %d hint%s.  Try another with New Puzzle.", Clock(g.time), g.hints, g.hints == 1 and "" or "s"))
-    elseif self.notesMode then
-        self.info:SetText("Notes mode: digits are pencilled in.  Press N to switch back.")
+    elseif self.mode == "corner" then
+        self.info:SetText("Corner mode: 1-9 pencil small notes.  Space changes mode.")
+    elseif self.mode == "center" then
+        self.info:SetText("Centre mode: 1-9 list a cell's candidates.  Space changes mode.")
+    elseif self.mode == "color" then
+        self.info:SetText("Colour mode: 1-9 tint the selected cells.  Space changes mode.")
     else
-        self.info:SetText("Click a cell, then type 1-9.  Arrows move, N toggles notes, Ctrl-Z undoes.")
+        self.info:SetText("1-9 place.  Shift: corner, Ctrl: centre.  Space: mode.  Drag or Ctrl+click: multi-select.")
     end
     local playing = not g.done
-    self.undoBtn:SetEnabled(playing); self.eraseBtn:SetEnabled(playing)
-    self.hintBtn:SetEnabled(playing); self.notesBtn:SetEnabled(playing)
+    self.undoBtn:SetEnabled(playing); self.redoBtn:SetEnabled(playing); self.eraseBtn:SetEnabled(playing)
+    self.hintBtn:SetEnabled(playing); self.modeBtn:SetEnabled(playing)
 end
 
 function S:OnShow()
